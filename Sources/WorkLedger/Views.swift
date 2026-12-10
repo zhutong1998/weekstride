@@ -1648,20 +1648,25 @@ struct RootView: View {
     }
 
     private func planningTabButtons(_ filters: [TaskPlanFilter], counts: [TaskPlanFilter: Int], showDates: Bool = false) -> some View {
-        ForEach(filters) { filter in
-            planningFilterTab(filter, count: counts[filter] ?? 0, showDates: showDates)
+        let currentStart = showDates ? workCycle.range(containing: planningToday).start : nil
+        return ForEach(filters) { filter in
+            planningFilterTab(filter, count: counts[filter] ?? 0, currentStart: currentStart)
                 .id(filter)
         }
     }
 
-    private func planningFilterTab(_ filter: TaskPlanFilter, count: Int, showDates: Bool) -> some View {
-        let range = showDates ? planningTabRange(filter) : nil
+    private func planningFilterTab(_ filter: TaskPlanFilter, count: Int, currentStart: Date?) -> some View {
+        let range = currentStart == nil ? nil : planningTabRange(filter)
+        let periodLabel = range.flatMap { range -> String? in
+            if filter == .thisWeek || filter == .nextWeek { return planFilterTitle(filter) }
+            return range.end == currentStart ? L("上周期") : nil
+        }
         let fullDate = range.map {
             let dates = "\(dayText($0.start)) — \(dayText($0.end.addingTimeInterval(-1)))"
-            return filter == .thisWeek || filter == .nextWeek ? "\(planFilterTitle(filter)) · \(dates)" : dates
+            return periodLabel.map { "\($0) · \(dates)" } ?? dates
         }
         return PlanningDropTab(title: range.map { cycleTabDateStyle.label(for: $0, locale: language.locale) } ?? planFilterTitle(filter), fullTitle: fullDate,
-                               count: count, selected: planFilter == filter,
+                               periodLabel: periodLabel, count: count, selected: planFilter == filter,
                                action: { selectPlanFilter(filter) }, onDrop: { moveTask($0, toPlan: filter) })
             .accessibilityIdentifier("plan.\(filter)")
     }
@@ -2131,6 +2136,7 @@ private struct PlanningYearPicker: View {
 private struct PlanningDropTab: View {
     let title: String
     let fullTitle: String?
+    let periodLabel: String?
     let count: Int
     let selected: Bool
     let action: () -> Void
@@ -2140,6 +2146,9 @@ private struct PlanningDropTab: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if let periodLabel {
+                    Text("(\(periodLabel))").appFont(.caption.weight(.medium)).opacity(0.8)
+                }
                 Text(title).fontWeight(selected ? .semibold : .medium)
                 if count > 0 { Text("\(count)").appFont(.caption.monospacedDigit()).opacity(0.8) }
             }.fixedSize()

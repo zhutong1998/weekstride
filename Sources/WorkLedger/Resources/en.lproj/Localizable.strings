@@ -626,6 +626,7 @@
 "无法保存更新包，请检查当前账户权限。" = "Could not save the update archive. Check your account’s file permissions.";
 "检查或下载更新失败，请稍后重试。" = "Could not check for or download the update. Try again later.";
 
+"上周期" = "Previous cycle";
 "下周期" = "Next cycle";
 "下下周期" = "Cycle after next";
 "本期任务" = "This period";

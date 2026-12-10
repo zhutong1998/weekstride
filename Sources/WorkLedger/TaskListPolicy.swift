@@ -88,6 +88,10 @@ enum TaskListPolicy {
         let current = cycle.range(containing: today, calendar: calendar)
         let includesCurrent = overlapsYear(current)
         var counts: [Date: Int] = [:]
+        if year != nil {
+            let previous = cycle.range(containing: current.start.addingTimeInterval(-1), calendar: calendar)
+            if overlapsYear(previous) { counts[previous.start] = 0 }
+        }
         if includesCurrent { counts[current.start] = 0 }
         if overlapsYear(cycle.range(containing: current.end, calendar: calendar)) { counts[current.end] = 0 }
         var startByDate: [Date: Date] = [:]

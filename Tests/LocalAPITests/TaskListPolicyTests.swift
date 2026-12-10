@@ -261,8 +261,9 @@ final class TaskListPolicyTests: XCTestCase {
 
         let before = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: [finished], cycle: cycle,
                                                         relativeTo: newYear, year: 2026, calendar: calendar)
-        XCTAssertEqual(before.map(\.filter), [.all, .thisWeek, .unscheduled])
-        XCTAssertEqual(before.map(\.count), [2, 1, 1])
+        let previousCycle = TaskPlanFilter.week(date("2026-12-24T00:00:00+08:00"))
+        XCTAssertEqual(before.map(\.filter), [.all, previousCycle, .thisWeek, .unscheduled])
+        XCTAssertEqual(before.map(\.count), [2, 0, 1, 1])
 
         let after = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: [finished], cycle: cycle,
                                                        relativeTo: newYear, year: 2027, calendar: calendar)
@@ -278,7 +279,8 @@ final class TaskListPolicyTests: XCTestCase {
         let after = TaskListPolicy.detailedPlanningTabs(pending: [], completed: [], cycle: cycle,
                                                        relativeTo: endOfYear, year: 2026, calendar: calendar)
 
-        XCTAssertEqual(before.map(\.filter), [.all, .thisWeek])
+        let previousCycle = TaskPlanFilter.week(date("2025-12-18T00:00:00+08:00"))
+        XCTAssertEqual(before.map(\.filter), [.all, previousCycle, .thisWeek])
         XCTAssertEqual(after.map(\.filter), [.all, .nextWeek])
     }
 

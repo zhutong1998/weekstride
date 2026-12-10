@@ -17,6 +17,8 @@ final class LocalizationTests: XCTestCase {
         withAppLanguage("zh-Hans") { XCTAssertEqual(AppWorkCycle.currentTasksTitle, "本期任务") }
         XCTAssertEqual(AppLocalization.string("本年度", languageIdentifier: "en"), "This year")
         XCTAssertEqual(AppLocalization.string("本年度", languageIdentifier: "zh-Hans"), "本年度")
+        XCTAssertEqual(AppLocalization.string("上周期", languageIdentifier: "en"), "Previous cycle")
+        XCTAssertEqual(AppLocalization.string("上周期", languageIdentifier: "zh-Hans"), "上周期")
         XCTAssertEqual(AppLocalization.string("共 \(3) 项任务", languageIdentifier: "en"), "3 tasks")
         XCTAssertEqual(AppLocalization.string("共 \(3) 项任务", languageIdentifier: "zh-Hans"), "共 3 项任务")
     }
