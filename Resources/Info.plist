@@ -39,5 +39,7 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>WeekStrideHTMLWorkspace</key>
+	<true/>
 </dict>
 </plist>

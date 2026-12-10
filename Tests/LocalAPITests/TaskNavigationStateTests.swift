@@ -138,12 +138,16 @@ final class TaskNavigationStateTests: XCTestCase {
         }
     }
 
-    func testCompletedOnlyEmptySavedFilterCanReturnToAllTasks() async throws {
+    func testCompletedOnlyEmptySavedFilterCanReturnToAllAndThisWeek() async throws {
         try await withFixture(completedOnly: true, initialFilter: .nextWeek) { fixture in
             XCTAssertTrue(self.visibleCards(in: fixture.host).isEmpty,
                           "Completed tasks from this week must not appear in the saved Next Week filter.")
             NotificationCenter.default.post(name: .init("WorkLedger.showAll"), object: nil)
-            await self.assertEventually(fixture.host, "Returning to All Tasks must reveal completed tasks hidden by a saved non-All filter.") {
+            await self.settle(fixture.host)
+            XCTAssertTrue(self.visibleCards(in: fixture.host).isEmpty,
+                          "The All tab starts with its completed section collapsed.")
+            try self.setFilter(.thisWeek, for: SidebarItem.all.planFilterPreferenceKey)
+            await self.assertEventually(fixture.host, "This Week must still reveal completed tasks without unfinished work.") {
                 !self.visibleCards(in: fixture.host).isEmpty
             }
             XCTAssertTrue(Set(self.visibleCards(in: fixture.host).keys).isSubset(of: Set(fixture.original.tasks.map(\.id))))

@@ -40,6 +40,10 @@ struct TaskViewContext: Equatable {
 struct TaskListPageID: Hashable {
     let scope: SidebarItem
     let filter: TaskPlanFilter
+
+    var collapsesCompletedSection: Bool {
+        filter == .all && scope != .thisWeek && scope != .completed && !TaskListPolicy.isTimeSensitive(scope)
+    }
 }
 
 enum TaskListEffect: String, CaseIterable, Identifiable {
@@ -87,7 +91,8 @@ enum TaskListSlide: Equatable {
         }
     }
 
-    static func between(_ before: TaskViewContext, _ after: TaskViewContext, projectIDs: [UUID], tagIDs: [UUID] = []) -> Self? {
+    static func between(_ before: TaskViewContext, _ after: TaskViewContext, projectIDs: [UUID], tagIDs: [UUID] = [],
+                        filterOrder: [TaskPlanFilter] = []) -> Self? {
         if before.scope != after.scope {
             let scopes: [SidebarItem] = [.all, .thisWeek, .starred, .upcoming, .overdue, .reminders, .completed]
                 + projectIDs.map(SidebarItem.project) + tagIDs.map(SidebarItem.tag)
@@ -95,6 +100,9 @@ enum TaskListSlide: Equatable {
                              > (scopes.firstIndex(of: before.scope) ?? -1))
         }
         guard before.filter != after.filter else { return nil }
+        if let from = filterOrder.firstIndex(of: before.filter), let to = filterOrder.firstIndex(of: after.filter) {
+            return .horizontal(forward: to > from)
+        }
         let weeks = Set([before.filter, after.filter].compactMap { filter -> Date? in
             if case .week(let date) = filter { return date }
             return nil
@@ -126,8 +134,9 @@ enum TaskNavigation {
     enum Action { case moved, planned, completed, restored, created, open }
 
     static func destination(for task: WorkTask, after action: Action, from current: TaskViewContext,
-                            relativeTo today: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) -> TaskViewContext? {
-        let targetFilter = TaskPlanFilter(task: task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar)
+                            relativeTo today: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                            cycle: WorkCycle? = nil) -> TaskViewContext? {
+        let targetFilter = TaskPlanFilter(task: task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         switch action {
         case .completed, .restored: return nil
         case .open:
@@ -154,7 +163,7 @@ enum TaskNavigation {
             guard task.completedAt == nil else { return nil }
             switch current.scope {
             case .all, .project, .tag:
-                guard !current.filter.includes(task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar) else { return nil }
+                guard !current.filter.includes(task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle) else { return nil }
                 return TaskViewContext(scope: current.scope, filter: targetFilter, search: "", history: current.history)
             case .thisWeek, .starred, .upcoming, .overdue, .reminders, .completed: return nil
             }
@@ -163,7 +172,7 @@ enum TaskNavigation {
             if case .tag(let id) = current.scope, task.tagIDs.contains(id) { scope = current.scope }
             else if current.scope == .starred, task.isStarred { scope = .starred }
             else { scope = task.projectID.map(SidebarItem.project) ?? .all }
-            let filter: TaskPlanFilter = scope == .starred ? .all : (current.filter.includes(task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar) ? current.filter : targetFilter)
+            let filter: TaskPlanFilter = scope == .starred ? .all : (current.filter.includes(task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle) ? current.filter : targetFilter)
             return TaskViewContext(scope: scope, filter: filter,
                                    search: "", history: current.history)
         }

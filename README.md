@@ -1,15 +1,11 @@
 # WeekStride
 
-**Focus on this week. See the work in context. Connect your tools.**
+WeekStride is a macOS task planner for individual project and operations work. It starts with a weekly view and lets you plan in multi-week cycles, calendar months, or a custom period.
 
-WeekStride is a native macOS weekly planner for individual project and operations work: the tasks you need to move forward this week, the dates you need to watch, and the recurring jobs you need to remember next time.
-
-The design has four primary pillars:
-
-- **Focus on this week.** Bring this week's commitments and unfinished earlier plans into one working view, with projects and future weeks available when you need them.
-- **Local API for AI tools and scripts.** Let tools you choose query and manage the same work data through an API that you enable manually and authenticate with a token.
-- **Read the full task context directly in the list.** In full-detail mode, see instructions, steps, notes, attachments, and dates on the task card, and edit in place without opening a separate detail page for each task.
-- **Organize work across projects.** Give a task multiple tags while retaining its project and weekly plan. Star important tasks to keep them first in the list, or review them together in Starred tasks.
+- **Focus on the current period.** See current commitments, unfinished work carried over from earlier plans, and tasks completed during this period. Review another period from the project tabs.
+- **Read and edit tasks directly in the list.** Full-detail cards keep instructions, steps, notes, attachments, and dates in view. Choose a multi-column layout or collapse cards to their titles.
+- **Organize work across projects.** Assign a task to a project, add multiple tags, and star it to surface it at the top of the list and in Starred tasks.
+- **Connect AI tools and scripts through a local API.** Tools you authorize can manage tasks, projects, attachments, settings, and backups through an optional token-protected API.
 
 Your work stays on your Mac. No account or cloud service is required, and automation is available through an optional local API that you enable and control.
 
@@ -24,7 +20,7 @@ WeekStride suits people who handle many small pieces of work across projects and
 | Working pattern | How WeekStride supports it |
 |---|---|
 | Website or service operations | Keep certificate renewals, maintenance checks, deployment notes, and checklists grouped by project |
-| Office and project coordination | Review this week's commitments alongside task instructions, supporting files, and follow-up dates |
+| Office and project coordination | Review current commitments alongside task instructions, supporting files, and follow-up dates |
 | Recurring administration | Record each completed occurrence and create the next task for periodic reviews or maintenance |
 | Independent technical work | Move between a hands-on task list and trusted scripts or AI tools using the same local work data |
 
@@ -32,15 +28,15 @@ It is built around one person's work on one Mac. Shared assignment, team permiss
 
 ## Core workflow
 
-### 1. Focus on this week
+### 1. Focus on the current period
 
-The current week is the main working horizon. Review commitments across projects, keep overdue planned work visible, and move tasks into a later week when priorities change. Future plans and unscheduled tasks stay available through their own filters, while actual completions appear below the remaining work for their completion week.
+Open **This period** in the sidebar to review commitments across projects. Unfinished tasks from earlier periods stay visible with an overdue planning indicator. Completed tasks appear below the remaining work for the period in which they were actually finished. In **All**, completed tasks are collapsed by default.
 
-The working week can start on any weekday. If your reporting cycle runs Thursday through Wednesday, weekly groups, counts, and completion history follow that cycle. Overdue planned work stays visible in the current week until you complete or reschedule it.
+In **Settings → General → Work period**, choose one to four weeks, a calendar month, or a custom length of 1 to 365 days. Weekly cycles honor your chosen week start, and calendar months start on the first. Changing the cycle recalculates groups, counts, and completion history from the saved task dates.
 
 ### 2. Local API for AI tools and scripts
 
-The local API lets a trusted tool work with the same projects and records you see in the app. A script can query this week's tasks, an AI tool can add a follow-up with notes and steps, or an automation can complete a task after its work succeeds. The API also covers project and task editing, planning, attachments, settings, managed backups, and confirmed backup restoration.
+The local API lets a trusted tool work with the same projects and records you see in the app. A script can query the current period's tasks, an AI tool can add a follow-up with notes and steps, or an automation can complete a task after its work succeeds. The API also covers project and task editing, planning, attachments, settings, managed backups, and confirmed backup restoration.
 
 There is no built-in AI provider or AI subscription in WeekStride. You choose the tool, enable the API manually, and supply its access token. The server listens only on the local loopback address; you can stop it or rotate the token from the app. Initial activation and macOS permission decisions remain under your control.
 
@@ -50,7 +46,7 @@ The API can read attachment contents and change work data, so its token should b
 
 Full-detail mode displays each task's instructions, execution steps, notes, attachments, and dates together on its card. You can read and compare the working context while scanning the list, without opening individual task-detail pages. Text is editable in place; controls such as date pickers open only when you need to change their values.
 
-Use one, two, or three columns, or an adaptive layout, to review several tasks at once. Titles-only mode is an optional compact view with details available on expansion. Each project remembers its preferred display mode and week filter, and tasks can also exist without a project.
+Use one, two, or three columns, or an adaptive layout, to review several tasks at once. Titles-only mode is an optional compact view with details available on expansion. Each project remembers its preferred display mode and period filter, and tasks can also exist without a project.
 
 A file dropped onto a task becomes a local attachment copy, keeping the supporting material with the work across later reviews and recurring occurrences.
 
@@ -58,56 +54,59 @@ A file dropped onto a task becomes a local attachment copy, keeping the supporti
 
 ### Completion history and separate recurring occurrences
 
-Finishing a task records what was completed and when. A recurring task produces a new occurrence while retaining the finished record. You can review actual completions for a working week even when those tasks were originally planned earlier.
+Finishing a task records what was completed and when. A recurring task produces a new occurrence while retaining the finished record. You can review actual completions for a working period even when those tasks were originally planned earlier.
 
 This supports two separate questions during a weekly review: what still needs attention, and what was actually finished? Changing a recorded completion date does not silently rewrite the dates of a later recurring task.
 
 ### Independent plans, deadlines, and reminders
 
-Some work belongs in this week's plan before it has an exact deadline. Other work has a firm expiry date but can be handled on several different days. WeekStride records those decisions separately, so rescheduling your plan preserves the deadline and reminder.
+Some work belongs in the current plan before it has an exact deadline. Other work has a firm expiry date but can be handled on several different days. WeekStride records those decisions separately, so rescheduling your plan preserves the deadline and reminder.
 
-## Plan the week without losing the deadline
+## Plan work without losing the deadline
 
 | Field | Purpose | Example |
 |---|---|---|
-| Planned date or week | When you intend to work on the task | Renew a certificate this week |
+| Planned date or period | When you intend to work on the task | Renew a certificate this week |
 | Due date | When the work must be finished | The certificate expires at the end of the month |
 | Reminder | When macOS should notify you | Three days before expiry, in the morning |
 | Completion date | When the work was actually finished | Record Friday's deployment |
 
-Unfinished tasks from earlier planned dates appear in the current week with an overdue planning indicator. Selecting the current week or a future week reschedules the task. A whole-week plan becomes overdue after that working week ends; a specific-date plan becomes overdue after that day. Changing the start of the week recalculates groups and counts while preserving the dates stored on each task.
+Selecting the current period or a future period reschedules the task. A whole-period plan becomes overdue after that period ends. A specific-date plan becomes overdue after that day.
 
-Completed tasks remain available in history and below the pending tasks for their actual completion week. Completing some steps leaves the parent task open. Completing every step completes the parent; completing the parent also completes its remaining steps.
+Completed tasks remain available in history and below the pending tasks for their actual completion period. Completing some steps leaves the parent task open. Completing every step completes the parent, and completing the parent also completes its remaining steps.
 
-Recurrence can follow the actual completion date or a fixed due-date schedule, using days, weeks, months, years, or a custom interval. For example, completing a task set to repeat every six months creates its next occurrence immediately. The previous record remains intact. The next task inherits details, notes, and attachments, resets its steps, and starts without a weekly plan.
+Recurrence can follow the actual completion date or a fixed due-date schedule, using days, weeks, months, years, or a custom interval. For example, completing a task set to repeat every six months creates its next occurrence immediately. The previous record remains intact. The next task inherits details, notes, and attachments, resets its steps, and starts unscheduled.
 
 ## Example: keeping a domain certificate up to date
 
 An operations task can carry the plan, the deadline, the procedure, and the next follow-up together:
 
 1. **Give it a project.** Create a Website operations project and add a task such as Renew the example.com certificate.
-2. **Plan the work.** Select This week so it appears in the current working cycle. Set the due date to the certificate's actual recorded expiry and add a reminder a few days beforehand.
+2. **Plan the work.** Select **This week** or **This cycle**, depending on your work-cycle settings. Set the due date to the certificate's actual recorded expiry and add a reminder a few days beforehand.
 3. **Keep the procedure on the card.** Add details about the deployment, then steps such as verify domain ownership, renew and deploy the certificate, and check HTTPS after deployment.
 4. **Keep supporting material nearby.** Attach the renewal checklist and add notes about the last deployment. The card displays these alongside the steps and dates.
-5. **Record the outcome.** Check off the steps or complete the parent task. WeekStride records the actual completion dates and keeps the finished task available in history and its actual completion week.
-6. **Create the next occurrence.** With recurrence set to every six months after completion, finishing the task creates the next one. The new task keeps the procedure, notes, and attachments, resets step completion, and starts without a weekly plan.
+5. **Record the outcome.** Check off the steps or complete the parent task. WeekStride records the actual completion dates and keeps the finished task available in history and its actual completion period.
+6. **Create the next occurrence.** With recurrence set to every six months after completion, finishing the task creates the next one. The new task keeps the procedure, notes, and attachments, resets step completion, and starts unscheduled.
 
-The next due date and reminder are calculated from the recurrence rule. Check them against the renewed certificate's actual validity and adjust them as needed; the application does not inspect the certificate. When the next review approaches, assign that occurrence to a working week without changing the finished record.
+The next due date and reminder are calculated from the recurrence rule. Check them against the renewed certificate's actual validity and adjust them as needed. When the next review approaches, assign that occurrence to a working period without changing the finished record.
 
 ## Everyday workflow
 
 1. Create a project, or add a task without a project from All tasks.
-2. Use the top plus button or `Command-N` to add a task. Pick its planned week and enter a title, details, notes, and steps.
+2. Use the top plus button or `Command-N` to add a task. Pick its planned period and enter a title, details, notes, and steps.
 3. Press Return to save the task. Use `Shift-Return` for a new line in details or notes, or to continue with another step. Clicking outside the task keeps your input in place.
 4. Drop files from Finder onto the card, or use the attachment button. WeekStride stores its own copy and leaves the original file untouched.
 5. Add a due date, reminder, or recurrence when needed. Date and time shortcuts stay in the picker until you confirm.
 6. Complete the work and review its history. Supported operations can be undone from the feedback bar or with `Command-Z`.
 
-Drag a task to a sidebar project to move it, or to All tasks to remove its project assignment. Drop it onto a sidebar tag to add that tag while preserving its project and other tags. Tags can also be added or removed on the task card; deleting a tag keeps its tasks. Click the star on a task to prioritize it. Starred tasks appear first within the pending and completed sections, and the Starred tasks sidebar view shows starred work across weeks. Starred tasks are selected by clicking, without a drag target.
+Drag a task to a sidebar project to move it, or to All tasks to remove its project assignment. Drop it onto a sidebar tag to add that tag while preserving its project and other tags. Tags can also be added or removed on the task card. Deleting a tag keeps its tasks. Click the star on a task to prioritize it. Starred tasks appear first within the pending and completed sections, and the Starred tasks sidebar view shows starred work across periods.
 
-Drop a task onto a week tab to reschedule it. Moving a task or changing its plan preserves its text, other dates, steps, and attachments. Recurring successors inherit their tags and starred flag.
+Drop a task onto a period tab to reschedule it. Moving a task or changing its plan preserves its text, other dates, steps, and attachments. Recurring successors inherit their tags and starred flag.
 
-Week tabs wrap onto additional rows when needed. With the pointer over the task list or its tabs, swipe left or right with two fingers on a trackpad, or scroll horizontally with a supported mouse, to move between the visible tabs. Each gesture moves one tab and stops at either end. Text editing, task dragging, and modal dialogs take priority over tab gestures.
+Choose a tab layout from the display menu in the task toolbar:
+
+- **Compact** wraps tabs onto additional rows. Swipe left or right over the task list with two fingers, or scroll horizontally with a supported mouse, to switch tabs.
+- **Detailed** places applicable past and future date ranges, the current cycle, and the next cycle in a single chronological row after **All**. Scroll the row with a trackpad or a mouse's horizontal wheel, or move the pointer to either edge to reveal more tabs.
 
 To reverse tab navigation, enable **Reverse horizontal swipe direction** in **Settings → Appearance & motion → List transitions**. The preference is saved and takes effect immediately for trackpad swipes and horizontal mouse scrolling.
 
@@ -119,7 +118,7 @@ Settings cover general preferences, appearance and motion, reminders, the local 
 
 - Follow the system appearance or choose light or dark mode; select from four text sizes.
 - Use English or Simplified Chinese, with system, 12-hour, or 24-hour time formatting.
-- Choose your week start day, enable launch at login, and keep the app running in the menu bar.
+- Configure your work cycle, enable launch at login, and keep the app running in the menu bar.
 - Set full details or titles-only mode, with fixed or adaptive columns. Narrow windows and larger text automatically reduce the column count.
 - Choose a list transition effect or turn transitions off. The app respects the macOS Reduce Motion setting.
 
@@ -159,6 +158,8 @@ brew tap zhutong1998/weekstride https://github.com/zhutong1998/weekstride
 brew install --cask zhutong1998/weekstride/weekstride
 ```
 
+In **Settings → About & Help → Software Updates**, you can check for updates manually or opt in to automatic checks and downloads. WeekStride verifies the archive against the SHA-256 digest published on GitHub. Use **Show Update in Finder** to extract it, quit WeekStride, and replace the app in Applications. For a Homebrew installation, run `brew upgrade --cask weekstride` to keep Homebrew's installation records in sync.
+
 ### Upgrading from WorkLedger
 
 WeekStride retains the `local.workledger` bundle identifier and data directory, so existing tasks, attachments, preferences, and the API token remain available. The Homebrew cask name changes from `workledger` to `weekstride`. Export a backup, quit the old app, and replace it rather than running both app bundles at once. If removing a legacy cask, do not use `--zap`, which can remove application data and preferences.
@@ -192,7 +193,7 @@ The build script uses local ad-hoc signing. It does not perform Developer ID sig
 
 Issues and improvements are welcome. For interface reports, include your macOS version, display settings, steps to reproduce, and expected behavior. Remove real task content, attachments, and access tokens before sharing screenshots or examples.
 
-WeekStride uses Swift, SwiftUI, and macOS system frameworks, with no third-party libraries to install. It currently focuses on work on a single Mac; team collaboration, mobile apps, and cloud sync are not included.
+WeekStride uses Swift and SwiftUI for the macOS app and WebKit to render the task list from bundled HTML, CSS, and JavaScript. No third-party libraries are required.
 
 ## License
 

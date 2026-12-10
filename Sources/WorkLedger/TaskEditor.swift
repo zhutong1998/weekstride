@@ -251,19 +251,22 @@ struct TaskPlanPicker: View {
     let detail: String
     let isOverdue: Bool
     var onSelect: ((Date?, TaskPlanGranularity?) -> Void)?
+    var onlyChoices: Bool
     @Environment(\.taskPlanningDay) private var referenceDate
     @Environment(\.locale) private var locale
     @Environment(\.compactTaskPlan) private var compact
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("weekStart") private var weekStart = 5
+    @Environment(\.workCycle) private var workCycle
     @State private var calendarDate = Date()
     @State private var calendarPresented = false
     @FocusState private var focusedChoice: String?
     @AccessibilityFocusState private var voiceOverChoice: String?
 
-    init(date: Binding<Date?>, granularity: Binding<TaskPlanGranularity?>, expanded: Binding<Bool>, currentTitle: String, detail: String, isOverdue: Bool, onSelect: ((Date?, TaskPlanGranularity?) -> Void)? = nil) {
+    init(date: Binding<Date?>, granularity: Binding<TaskPlanGranularity?>, expanded: Binding<Bool>, currentTitle: String, detail: String, isOverdue: Bool,
+         onlyChoices: Bool = false, onSelect: ((Date?, TaskPlanGranularity?) -> Void)? = nil) {
         _date = date; _granularity = granularity; _expanded = expanded
         self.currentTitle = currentTitle; self.detail = detail; self.isOverdue = isOverdue; self.onSelect = onSelect
+        self.onlyChoices = onlyChoices
     }
 
     private var showChoices: Bool { expanded || calendarPresented }
@@ -271,7 +274,10 @@ struct TaskPlanPicker: View {
     var body: some View {
         let _ = locale.identifier
         HStack(spacing: 7) {
-            choice(currentTitle, selected: true) { expanded.toggle() }
+            if onlyChoices {
+                choices
+            } else {
+                choice(currentTitle, selected: true) { expanded.toggle() }
                 .help(L("\(detail)；点击展开其他安排"))
                 .popover(isPresented: Binding(get: { compact && showChoices }, set: { if !$0 { expanded = false; calendarPresented = false } }), arrowEdge: .bottom) {
                     if calendarPresented { calendar }
@@ -280,11 +286,12 @@ struct TaskPlanPicker: View {
                             .padding(14)
                     }
                 }
-            if showChoices && !compact {
-                HStack(spacing: 7) {
-                    choices
+                if showChoices && !compact {
+                    HStack(spacing: 7) {
+                        choices
+                    }
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showChoices)
@@ -297,12 +304,13 @@ struct TaskPlanPicker: View {
 
     @ViewBuilder private var choices: some View {
         ForEach(0..<2) { offset in
-            let title = [L("本周"), L("下周")][offset]
+            let title = offset == 0 ? AppWorkCycle.currentTitle(workCycle) : AppWorkCycle.nextTitle(workCycle)
             if title != currentTitle || isOverdue {
-                let target = TaskPlanning.weekDate(offset: offset, relativeTo: referenceDate, firstWeekday: weekStart)
-                let range = WorkPeriod.range(containing: target, firstWeekday: weekStart)
+                let target = workCycle.date(offset: offset, relativeTo: referenceDate)
+                let range = workCycle.range(containing: target)
+                let dates = "\(dayText(range.start)) — \(dayText(range.end.addingTimeInterval(-1)))"
                 choice(title == currentTitle ? L("重新安排\(title)") : title, selected: false) { select(target, precision: .week) }
-                    .help(L("\(dayText(range.start)) — \(dayText(range.end.addingTimeInterval(-1)))；按整周安排"))
+                    .help(workCycle.isWeekly ? L("\(dates)；按整周安排") : L("\(dates)；按整个周期安排"))
             }
         }
         choice(L("选择具体时间"), selected: date != nil && granularity != .week, action: openCalendar)
@@ -315,7 +323,7 @@ struct TaskPlanPicker: View {
     }
 
     private var calendar: some View {
-        TaskDatePicker(initialDate: calendarDate, title: L("计划日期"), onConfirm: applyCalendarDate) {
+        TaskDatePicker(initialDate: calendarDate, title: L("计划日期"), usesWorkCycle: true, onConfirm: applyCalendarDate) {
             calendarPresented = false; expanded = false
         }
     }
@@ -939,10 +947,12 @@ final class TaskCardEditingState {
         fields.removeAll()
     }
 
-    func discardMissingStepFields(existingIDs: Set<UUID>) {
+    func discardMissingStepFields(existingIDs: @autoclosure () -> Set<UUID>) {
+        guard !fields.isEmpty else { return }
+        let existing = existingIDs()
         for (key, field) in Array(fields) {
             guard key.hasPrefix("step:"), let id = UUID(uuidString: String(key.dropFirst(5))),
-                  !existingIDs.contains(id), !(addingChild && childInputID == id) else { continue }
+                  !existing.contains(id), !(addingChild && childInputID == id) else { continue }
             fields.removeValue(forKey: key)
             field.discard()
         }
@@ -995,7 +1005,6 @@ struct ObservedTaskCard: View {
 struct TaskCard: View, Equatable {
     let store: WorkStore
     @EnvironmentObject private var services: AppServices
-    @ObservedObject private var taskDragState = TaskDragState.shared
     @Environment(\.undoManager) private var undoManager
     @Environment(\.taskPlanningDay) private var planningReferenceDate
     @Environment(\.colorScheme) private var colorScheme
@@ -1008,7 +1017,7 @@ struct TaskCard: View, Equatable {
     @Environment(\.accessibilityEnabled) private var accessibilityEnabled
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
-    @AppStorage("weekStart") private var weekStart = 5
+    @Environment(\.workCycle) private var workCycle
     let task: WorkTask
     let project: Project?
     private let tags: [TaskTag]
@@ -1022,6 +1031,7 @@ struct TaskCard: View, Equatable {
     let onCancel: () -> Void
     let onInitialExpansionConsumed: () -> Void
     @State private var hovered = false
+    @State private var presentedDragID: UUID?
     @State private var cardEditing: TaskCardEditingState
     @State private var textEditingFocused = false
     @State private var importingFiles = false
@@ -1046,12 +1056,14 @@ struct TaskCard: View, Equatable {
         var title: String { self == .reminder ? L("提醒日期") : L("截止日期") }
         var symbol: String { self == .reminder ? "bell" : "calendar" }
     }
-    private let repeatPresets: [(String, Int, RepeatUnit)] = [(L("每天"), 1, .day), (L("每周"), 1, .week), (L("每月"), 1, .month), (L("每半年"), 6, .month), (L("每年"), 1, .year)]
     private var error: String? {
         get { cardEditing.error }
         nonmutating set { cardEditing.error = newValue }
     }
-    private var taskHoverEnabled: Bool { taskDragState.taskID == nil }
+    private var taskHoverEnabled: Bool { presentedDragID == nil }
+    private var hasDragSensitivePresentation: Bool {
+        hovered || taskFocused || isNavigationTarget || dropTargeted || dateEditor != nil || importingFiles
+    }
     private var passiveHover: Bool { hovered && !scrollActivity.scrolling }
     private var sectionTransition: AnyTransition { reduceMotion ? .identity : .taskSection }
     private var showActions: Bool {
@@ -1102,10 +1114,15 @@ struct TaskCard: View, Equatable {
     private var completedChildren: Int { task.subtasks.filter { $0.completedAt != nil }.count }
     private var planTitle: String {
         guard task.plannedAt != nil else { return L("未安排") }
-        if isHistory, task.completedAt != nil { return task.planGranularity == .week ? L("按周") : L("具体日期") }
-        return localizedLabel(task.planBucket(relativeTo: planningReferenceDate, firstWeekday: weekStart).title)
+        if isHistory, task.completedAt != nil {
+            return task.planGranularity == .week ? (workCycle.isWeekly ? L("按周") : L("按周期")) : L("具体日期")
+        }
+        let bucket = task.planBucket(relativeTo: planningReferenceDate, firstWeekday: workCycle.firstWeekday, cycle: workCycle)
+        return AppWorkCycle.planTitle(bucket, cycle: workCycle)
     }
-    private var planOverdue: Bool { task.isPlanOverdue(relativeTo: planningReferenceDate, firstWeekday: weekStart) }
+    private var planOverdue: Bool {
+        task.isPlanOverdue(relativeTo: planningReferenceDate, firstWeekday: workCycle.firstWeekday, cycle: workCycle)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1189,9 +1206,9 @@ struct TaskCard: View, Equatable {
                     .allowsHitTesting(false)
             }
             .modifier(TaskNativeDrag(taskID: task.id, enabled: !isDraft, prepare: prepareDrag, preview: renderDragPreview, onDraggingChanged: { _ in }))
-            .scaleEffect(reduceMotion || taskDragState.taskID != task.id ? 1 : 0.985)
-            .opacity(taskDragState.taskID == task.id ? 0.48 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: taskDragState.taskID == task.id)
+            .scaleEffect(reduceMotion || presentedDragID != task.id ? 1 : 0.985)
+            .opacity(presentedDragID == task.id ? 0.48 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: presentedDragID == task.id)
             .overlay(alignment: .bottom) {
                 if mountsFooter {
                     footer.fixedSize(horizontal: false, vertical: true)
@@ -1215,8 +1232,21 @@ struct TaskCard: View, Equatable {
             }
         }
         .onHover { hovering in
-            if scrollActivity.scrolling { hovered = taskHoverEnabled && hovering }
-            else { animateLayout { hovered = taskHoverEnabled && hovering } }
+            let active = hovering && TaskDragState.shared.taskID == nil
+            guard hovered != active else { return }
+            if scrollActivity.scrolling { hovered = active }
+            else { animateLayout { hovered = active } }
+        }
+        .onReceive(TaskDragState.shared.$taskID) { id in
+            // Idle cards have no drag-related visuals to redraw.
+            guard presentedDragID != id,
+                  presentedDragID != nil || id == task.id || hasDragSensitivePresentation else { return }
+            presentedDragID = id
+        }
+        .onChange(of: hasDragSensitivePresentation) { _, active in
+            if active, presentedDragID == nil, let id = TaskDragState.shared.taskID {
+                presentedDragID = id
+            }
         }
         .onChange(of: taskHoverEnabled) { _, enabled in
             if !enabled { hovered = false }
@@ -1284,7 +1314,8 @@ struct TaskCard: View, Equatable {
             Button(task.isStarred ? L("取消星标") : L("设为星标"), systemImage: task.isStarred ? "star.slash" : "star") { toggleStar() }
             Menu(L("标签"), systemImage: "tag") { tagMenuChoices }
             Divider()
-            Button(L("修改计划时间"), action: togglePlanning).help(L("在卡片内选择本周、下周，或打开日历选择具体时间"))
+            Button(L("修改计划时间"), action: togglePlanning)
+                .help(L("选择\(AppWorkCycle.currentTitle(workCycle))、\(AppWorkCycle.nextTitle(workCycle))，或打开日历选择具体时间"))
             Button(L("添加本地附件")) { importingFiles = true }.help(L("选择本地文件并复制到任务中"))
             Button(L("提醒日期")) { openDate(.reminder) }.help(L("添加或修改提醒日期"))
             Button(L("截止日期")) { openDate(.due) }.help(L("添加或修改截止日期"))
@@ -1393,7 +1424,8 @@ struct TaskCard: View, Equatable {
                 Text(L("已超时")).appFont(.caption.weight(.semibold)).foregroundStyle(.red)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(Color.red.opacity(0.08), in: Capsule())
-                    .help(L("原计划时间已经过去，未完成任务归入本周继续处理"))
+                    .help(workCycle.isWeekly ? L("原计划时间已经过去，未完成任务归入本周继续处理")
+                         : L("原计划时间已经过去，未完成任务归入本周期继续处理"))
             }
         }
     }
@@ -1422,7 +1454,7 @@ struct TaskCard: View, Equatable {
 
     private func planDateDescription(_ date: Date) -> String {
         guard task.planGranularity == .week else { return dayText(date) }
-        let range = WorkPeriod.range(containing: date, firstWeekday: weekStart)
+        let range = workCycle.range(containing: date)
         return "\(dayText(range.start)) — \(dayText(range.end.addingTimeInterval(-1)))"
     }
 
@@ -1540,27 +1572,28 @@ struct TaskCard: View, Equatable {
             if hasAttachments {
                 TaskFlowLayout(spacing: 8, rowSpacing: 6) {
                     ForEach(task.attachments) { attachment in
+                        let size = attachmentSize(attachment.size)
                         HStack(spacing: 9) {
                             Image(systemName: "doc").foregroundStyle(projectColor)
                             Button(attachment.name) { openAttachment(attachment) }.buttonStyle(.link)
                                 .appFont(.system(size: 12, weight: .medium))
                                 .lineLimit(1).truncationMode(.middle)
-                                .help(L("打开 \(attachment.name)\n\(attachmentSize(attachment.size))\n\(store.attachmentURL(attachment).path)"))
-                            Text(attachmentSize(attachment.size)).appFont(.caption).foregroundStyle(.secondary)
+                                .help(L("打开 \(attachment.name)\n\(size)\n\(store.attachmentURL(attachment).path)"))
+                            Text(size).appFont(.caption).foregroundStyle(.secondary)
                             Menu {
-                                Button(L("打开")) { openAttachment(attachment) }.help(L("使用默认应用打开附件"))
-                                Button(L("在 Finder 中显示")) { NSWorkspace.shared.activateFileViewerSelecting([store.attachmentURL(attachment)]) }.help(L("在 Finder 中定位本地附件"))
-                                Button(L("另存为…")) { saveAttachment(attachment) }.help(L("将附件复制到选择的位置"))
-                                Divider()
-                                Button(L("从此任务移除"), role: .destructive) {
-                                    guard flushEdits() else { return }
-                                    perform {
-                                        guard let index = latestTask.attachments.firstIndex(where: { $0.id == attachment.id }) else { return }
-                                        try store.removeAttachment(taskID: task.id, attachmentID: attachment.id)
-                                        announceUndo(.removedAttachment(taskID: task.id, attachment: attachment, index: index),
-                                                     message: L("已移除附件「\(attachment.name)」"), symbol: "paperclip", name: L("移除附件"))
-                                    }
-                                }.help(L("仅移除此任务的引用，文件保留；可在底部撤销或按 ⌘Z 恢复"))
+                                TaskAttachmentCommands(
+                                    open: { openAttachment(attachment) },
+                                    reveal: { NSWorkspace.shared.activateFileViewerSelecting([store.attachmentURL(attachment)]) },
+                                    save: { saveAttachment(attachment) },
+                                    remove: {
+                                        guard flushEdits() else { return }
+                                        perform {
+                                            guard let index = latestTask.attachments.firstIndex(where: { $0.id == attachment.id }) else { return }
+                                            try store.removeAttachment(taskID: task.id, attachmentID: attachment.id)
+                                            announceUndo(.removedAttachment(taskID: task.id, attachment: attachment, index: index),
+                                                         message: L("已移除附件「\(attachment.name)」"), symbol: "paperclip", name: L("移除附件"))
+                                        }
+                                    })
                             } label: { Image(systemName: "ellipsis") }
                                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L("附件操作：打开、定位、另存为或移除"))
                                 .accessibilityLabel(L("附件 \(attachment.name) 的操作"))
@@ -1687,34 +1720,7 @@ struct TaskCard: View, Equatable {
     }
 
     private var tagPicker: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(L("任务标签"), systemImage: "tag").appFont(.headline)
-            if tags.isEmpty { Text(L("请先在左侧创建标签")).appFont(.callout).foregroundStyle(.secondary) }
-            else {
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(tags) { tag in
-                            Button { toggleTag(tag.id) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "tag.fill")
-                                    Text(tag.name).lineLimit(1).truncationMode(.tail)
-                                    Spacer(minLength: 6)
-                                    Image(systemName: task.tagIDs.contains(tag.id) ? "checkmark.circle.fill" : "circle")
-                                }
-                                .appFont(.callout).foregroundStyle(Color(hex: tag.colorHex))
-                                .padding(8).contentShape(RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(HoverHighlightButtonStyle())
-                            .accessibilityLabel(L("标签：\(tag.name)"))
-                            .accessibilityAddTraits(task.tagIDs.contains(tag.id) ? .isSelected : [])
-                            .help(tag.name)
-                        }
-                    }
-                }.frame(height: min(CGFloat(tags.count) * 36, 260) * textScale)
-            }
-        }
-        .padding(16).frame(width: 280 * textScale)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: task.tagIDs)
+        TaskTagsPicker(tags: tags, selectedIDs: task.tagIDs, toggle: toggleTag)
     }
 
     @ViewBuilder private var tagMenuChoices: some View {
@@ -1791,50 +1797,11 @@ struct TaskCard: View, Equatable {
     }
 
     private var repeatControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(L("循环周期")).appFont(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Button { animateLayout { cardEditing.editingRepeat = false } } label: { Image(systemName: "xmark") }
-                    .buttonStyle(HoverHighlightButtonStyle()).help(L("收起循环选择")).accessibilityLabel(L("收起循环选择"))
-            }
-            HStack(spacing: 6) {
-                ForEach(repeatPresets.indices, id: \.self) { index in
-                    let preset = repeatPresets[index]
-                    Button(preset.0) {
-                        saveRepeat(RepeatRule(every: preset.1, unit: preset.2, basis: cardEditing.repeatDraft.basis), close: true)
-                    }.nativeActionButton().controlSize(.small).help(L("设为\(preset.0)循环"))
-                }
-                Button(L("自定义…")) { animateLayout { cardEditing.customRepeat = true } }
-                    .nativeActionButton().controlSize(.small).help(L("自定义间隔、单位与循环依据"))
-            }
-            if cardEditing.customRepeat {
-                HStack {
-                    Stepper(L("每隔 \(cardEditing.repeatDraft.every)"), value: Binding(get: { cardEditing.repeatDraft.every }, set: { value in
-                        var rule = cardEditing.repeatDraft; rule.every = value; saveRepeat(rule)
-                    }), in: 1...10000).fixedSize().help(L("调整自定义循环间隔"))
-                    Picker(L("循环单位"), selection: Binding(get: { cardEditing.repeatDraft.unit }, set: { value in
-                        var rule = cardEditing.repeatDraft; rule.unit = value; saveRepeat(rule)
-                    })) {
-                        Text(L("天")).tag(RepeatUnit.day); Text(L("周")).tag(RepeatUnit.week)
-                        Text(L("个月")).tag(RepeatUnit.month); Text(L("年")).tag(RepeatUnit.year)
-                    }.labelsHidden().frame(width: 90).help(L("选择循环单位"))
-                    Picker(L("循环依据"), selection: Binding(get: { cardEditing.repeatDraft.basis }, set: { value in
-                        var rule = cardEditing.repeatDraft; rule.basis = value; saveRepeat(rule)
-                    })) {
-                        Text(L("实际完成日")).tag(RepeatBasis.completion)
-                        Text(L("截止日期")).tag(RepeatBasis.schedule).disabled(latestTask.dueAt == nil)
-                    }.labelsHidden().frame(width: 145).help(L("没有截止日期时，按实际完成日循环"))
-                }
-            }
-            Text(latestTask.dueAt == nil ? L("从完成日计算下一次任务的截止日期。") : L("完成后保留本次记录，并创建下一次任务。"))
-                .appFont(.caption).foregroundStyle(.secondary)
-            if latestTask.reminderAt != nil {
-                Text(L("下次提醒保留原时刻。有截止日期时保留提前天数；无截止日期时在下次任务当天提醒。若已早于完成时间，则顺延到最近一次该时刻。"))
-                    .appFont(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding(12).background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9))
+        TaskRepeatPicker(rule: cardEditing.repeatDraft, isCustom: cardEditing.customRepeat,
+                         hasDueDate: latestTask.dueAt != nil, hasReminder: latestTask.reminderAt != nil,
+                         customize: { animateLayout { cardEditing.customRepeat = true } },
+                         save: { saveRepeat($0, close: $1) },
+                         close: { animateLayout { cardEditing.editingRepeat = false } })
     }
 
     private func openDate(_ field: DateField) {
@@ -2227,17 +2194,300 @@ struct TaskCard: View, Equatable {
     }
 
     private func saveAttachment(_ attachment: Attachment) {
-        let panel = NSSavePanel(); panel.nameFieldStringValue = attachment.name
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        perform {
-            let source = store.attachmentURL(attachment)
-            guard source.standardizedFileURL != destination.standardizedFileURL else { return }
-            let files = FileManager.default
-            let temporary = destination.deletingLastPathComponent().appendingPathComponent(".workledger-export-\(UUID().uuidString)")
-            defer { try? files.removeItem(at: temporary) }
-            try files.copyItem(at: source, to: temporary)
-            if files.fileExists(atPath: destination.path) { _ = try files.replaceItemAt(destination, withItemAt: temporary) }
-            else { try files.moveItem(at: temporary, to: destination) }
+        perform { try exportTaskAttachment(store.attachmentURL(attachment), name: attachment.name) }
+    }
+}
+
+@MainActor private func exportTaskAttachment(_ source: URL, name: String) throws {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = name
+    guard panel.runModal() == .OK, let destination = panel.url,
+          source.standardizedFileURL != destination.standardizedFileURL else { return }
+    let files = FileManager.default
+    let temporary = destination.deletingLastPathComponent().appendingPathComponent(".workledger-export-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: temporary) }
+    try files.copyItem(at: source, to: temporary)
+    if files.fileExists(atPath: destination.path) { _ = try files.replaceItemAt(destination, withItemAt: temporary) }
+    else { try files.moveItem(at: temporary, to: destination) }
+}
+
+private struct TaskAttachmentCommands: View {
+    let open: () -> Void
+    let reveal: () -> Void
+    let save: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        Button(L("打开"), action: open).help(L("使用默认应用打开附件"))
+        Button(L("在 Finder 中显示"), action: reveal).help(L("在 Finder 中定位本地附件"))
+        Button(L("另存为…"), action: save).help(L("将附件复制到选择的位置"))
+        Divider()
+        Button(L("从此任务移除"), role: .destructive, action: remove)
+            .help(L("仅移除此任务的引用，文件保留；可在底部撤销或按 ⌘Z 恢复"))
+    }
+}
+
+private struct TaskTagsPicker: View {
+    @Environment(\.appTextScale) private var textScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let tags: [TaskTag]
+    let selectedIDs: [UUID]
+    let toggle: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(L("任务标签"), systemImage: "tag").appFont(.headline)
+            if tags.isEmpty { Text(L("请先在左侧创建标签")).appFont(.callout).foregroundStyle(.secondary) }
+            else {
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(tags) { tag in
+                            Button { toggle(tag.id) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "tag.fill")
+                                    Text(tag.name).lineLimit(1).truncationMode(.tail)
+                                    Spacer(minLength: 6)
+                                    Image(systemName: selectedIDs.contains(tag.id) ? "checkmark.circle.fill" : "circle")
+                                }
+                                .appFont(.callout).foregroundStyle(Color(hex: tag.colorHex))
+                                .padding(8).contentShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(HoverHighlightButtonStyle())
+                            .accessibilityLabel(L("标签：\(tag.name)"))
+                            .accessibilityAddTraits(selectedIDs.contains(tag.id) ? .isSelected : [])
+                            .help(tag.name)
+                        }
+                    }
+                }.frame(height: min(CGFloat(tags.count) * 36, 260) * textScale)
+            }
         }
+        .padding(16).frame(width: 280 * textScale)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: selectedIDs)
+    }
+}
+
+private struct TaskRepeatPicker: View {
+    let rule: RepeatRule
+    let isCustom: Bool
+    let hasDueDate: Bool
+    let hasReminder: Bool
+    let customize: () -> Void
+    let save: (RepeatRule, Bool) -> Void
+    let close: () -> Void
+    private let repeatPresets: [(String, Int, RepeatUnit)] = [(L("每天"), 1, .day), (L("每周"), 1, .week), (L("每月"), 1, .month), (L("每半年"), 6, .month), (L("每年"), 1, .year)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L("循环周期")).appFont(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark") }
+                    .buttonStyle(HoverHighlightButtonStyle()).help(L("收起循环选择")).accessibilityLabel(L("收起循环选择"))
+            }
+            HStack(spacing: 6) {
+                ForEach(repeatPresets.indices, id: \.self) { index in
+                    let preset = repeatPresets[index]
+                    Button(preset.0) {
+                        save(RepeatRule(every: preset.1, unit: preset.2, basis: rule.basis), true)
+                    }.nativeActionButton().controlSize(.small).help(L("设为\(preset.0)循环"))
+                }
+                Button(L("自定义…"), action: customize)
+                    .nativeActionButton().controlSize(.small).help(L("自定义间隔、单位与循环依据"))
+            }
+            if isCustom {
+                HStack {
+                    Stepper(L("每隔 \(rule.every)"), value: Binding(get: { rule.every }, set: { value in
+                        var updated = rule; updated.every = value; save(updated, false)
+                    }), in: 1...10000).fixedSize().help(L("调整自定义循环间隔"))
+                    Picker(L("循环单位"), selection: Binding(get: { rule.unit }, set: { value in
+                        var updated = rule; updated.unit = value; save(updated, false)
+                    })) {
+                        Text(L("天")).tag(RepeatUnit.day); Text(L("周")).tag(RepeatUnit.week)
+                        Text(L("个月")).tag(RepeatUnit.month); Text(L("年")).tag(RepeatUnit.year)
+                    }.labelsHidden().frame(width: 90).help(L("选择循环单位"))
+                    Picker(L("循环依据"), selection: Binding(get: { rule.basis }, set: { value in
+                        var updated = rule; updated.basis = value; save(updated, false)
+                    })) {
+                        Text(L("实际完成日")).tag(RepeatBasis.completion)
+                        Text(L("截止日期")).tag(RepeatBasis.schedule).disabled(!hasDueDate)
+                    }.labelsHidden().frame(width: 145).help(L("没有截止日期时，按实际完成日循环"))
+                }
+            }
+            Text(!hasDueDate ? L("从完成日计算下一次任务的截止日期。") : L("完成后保留本次记录，并创建下一次任务。"))
+                .appFont(.caption).foregroundStyle(.secondary)
+            if hasReminder {
+                Text(L("下次提醒保留原时刻。有截止日期时保留提前天数；无截止日期时在下次任务当天提醒。若已早于完成时间，则顺延到最近一次该时刻。"))
+                    .appFont(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12).background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+struct HTMLTaskSupplementEditor: View {
+    typealias Mutation = (inout WorkTask) -> Void
+
+    @ObservedObject private var store: WorkStore
+    @Environment(\.undoManager) private var undoManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appTextScale) private var textScale
+    @State private var draft: WorkTask
+    @State private var customRepeat: Bool
+    @State private var importing = false
+    @State private var error: String?
+    private let field: String?
+    private let itemID: UUID?
+    private let close: () -> Void
+    private let updateDraft: ((Mutation) throws -> Void)?
+    private let importDraftFiles: (([URL]) throws -> Void)?
+    private let draftAttachmentURL: ((Attachment) -> URL?)?
+    private let removeDraftAttachment: ((UUID) throws -> Void)?
+
+    init(store: WorkStore, task: WorkTask, field: String?, itemID: UUID?, close: @escaping () -> Void,
+         updateDraft: ((Mutation) throws -> Void)? = nil, importDraftFiles: (([URL]) throws -> Void)? = nil,
+         draftAttachmentURL: ((Attachment) -> URL?)? = nil, removeDraftAttachment: ((UUID) throws -> Void)? = nil) {
+        self.store = store
+        self.field = field
+        self.itemID = itemID
+        self.close = close
+        self.updateDraft = updateDraft
+        self.importDraftFiles = importDraftFiles
+        self.draftAttachmentURL = draftAttachmentURL
+        self.removeDraftAttachment = removeDraftAttachment
+        _draft = State(initialValue: task)
+        _customRepeat = State(initialValue: task.repeatRule != nil)
+    }
+
+    private var task: WorkTask {
+        if updateDraft != nil { return draft }
+        return store.data.tasks.first { $0.id == draft.id } ?? draft
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch field {
+            case "tags":
+                TaskTagsPicker(tags: store.data.tags, selectedIDs: task.tagIDs, toggle: toggleTag)
+            case "recurrence":
+                TaskRepeatPicker(rule: task.repeatRule ?? RepeatRule(), isCustom: customRepeat,
+                                 hasDueDate: task.dueAt != nil, hasReminder: task.reminderAt != nil,
+                                 customize: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { customRepeat = true } },
+                                 save: saveRepeat, close: close)
+                    .frame(width: 470 * textScale).padding(8)
+            case "attachments":
+                attachmentEditor
+            default:
+                EmptyView()
+            }
+            if let error {
+                Text(error).appFont(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.bottom, 10)
+            }
+        }
+    }
+
+    @ViewBuilder private var attachmentEditor: some View {
+        if let itemID, let attachment = task.attachments.first(where: { $0.id == itemID }) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(attachment.name).appFont(.headline).lineLimit(1).truncationMode(.middle)
+                TaskAttachmentCommands(
+                    open: { run {
+                        let url = try attachmentURL(attachment)
+                        guard NSWorkspace.shared.open(url) else {
+                            throw LedgerError.invalid(L("无法打开附件，请检查文件是否存在，以及是否安装了对应的应用。"))
+                        }
+                        close()
+                    } },
+                    reveal: { run {
+                        let url = try attachmentURL(attachment)
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                        close()
+                    } },
+                    save: { run { try exportTaskAttachment(attachmentURL(attachment), name: attachment.name); close() } },
+                    remove: { run { try removeAttachment(attachment); close() } })
+            }
+            .frame(width: 245 * textScale, alignment: .leading).padding(14)
+        } else if itemID == nil {
+            Button(L("添加本地附件"), action: chooseAttachments).nativeActionButton()
+                .disabled(importing).padding(12)
+                .task {
+                    await Task.yield()
+                    if !Task.isCancelled { chooseAttachments() }
+                }
+        }
+    }
+
+    private func update(_ mutation: @escaping Mutation) throws {
+        if let updateDraft {
+            try updateDraft(mutation)
+            mutation(&draft)
+        } else {
+            try store.updateTask(id: draft.id, mutation)
+        }
+    }
+
+    private func toggleTag(_ id: UUID) {
+        run {
+            guard store.data.tags.contains(where: { $0.id == id }) else { return }
+            try update { item in
+                if item.tagIDs.contains(id) { item.tagIDs.removeAll { $0 == id } }
+                else { item.tagIDs.append(id) }
+            }
+        }
+    }
+
+    private func saveRepeat(_ rule: RepeatRule, closeWhenSaved: Bool) {
+        run {
+            try update {
+                if $0.repeatRule != rule { $0.scheduleAnchor = nil }
+                $0.repeatRule = rule
+            }
+            if closeWhenSaved { close() }
+        }
+    }
+
+    private func chooseAttachments() {
+        guard !importing else { return }
+        importing = true
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.begin { response in
+            importing = false
+            guard response == .OK, !panel.urls.isEmpty else { close(); return }
+            run {
+                let urls = panel.urls
+                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+                defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+                if let importDraftFiles { try importDraftFiles(urls) }
+                else { try store.addAttachments(urls: urls, to: draft.id) }
+                close()
+            }
+        }
+    }
+
+    private func attachmentURL(_ attachment: Attachment) throws -> URL {
+        if updateDraft == nil { return store.attachmentURL(attachment) }
+        guard let url = draftAttachmentURL?(attachment) else {
+            throw LedgerError.notFound(L("无法打开附件，请检查文件是否存在，以及是否安装了对应的应用。"))
+        }
+        return url
+    }
+
+    private func removeAttachment(_ attachment: Attachment) throws {
+        if let removeDraftAttachment { try removeDraftAttachment(attachment.id); return }
+        guard let current = store.data.tasks.first(where: { $0.id == draft.id }),
+              let index = current.attachments.firstIndex(where: { $0.id == attachment.id }) else { return }
+        try store.removeAttachment(taskID: current.id, attachmentID: attachment.id)
+        guard let after = store.data.tasks.first(where: { $0.id == draft.id }) else { return }
+        let undo = TaskUndoRecord(.removedAttachment(taskID: current.id, attachment: current.attachments[index], index: index))
+        undo.register(in: NSApp.mainWindow?.undoManager ?? undoManager, store: store, name: L("移除附件"))
+        TaskOperationEvent.edited(task: after, message: L("已移除附件「\(attachment.name)」"), symbol: "paperclip", undo: undo).post()
+    }
+
+    private func run(_ work: () throws -> Void) {
+        do { try work(); error = nil }
+        catch { self.error = localizedError(error) }
     }
 }

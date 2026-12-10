@@ -79,15 +79,15 @@ enum LocalAPIHelp {
           <p>These examples use the helper above. Replace <code>TASK_ID</code>, <code>PROJECT_ID</code>, <code>STEP_ID</code>,
           <code>TAG_ID</code>, <code>ATTACHMENT_ID</code>, and <code>BACKUP_ID</code> with UUIDs returned by the API.</p>
           <pre><code># Read this week's open tasks.
-        api '/v1/tasks?status=open&amp;plan=thisWeek'
+        api '/v1/tasks?status=open&amp;plan=thisCycle'
 
         # Create a task; save the returned id as TASK_ID.
         api '/v1/tasks' --request POST --header 'Content-Type: application/json' \
           --data '{"title":"Renew domain certificate","details":"Verify HTTPS after deployment."}'
 
-        # Put it in this working week.
+        # Put it in the current work cycle.
         api '/v1/tasks/TASK_ID/plan' --request POST --header 'Content-Type: application/json' \
-          --data '{"plan":"thisWeek"}'
+          --data '{"plan":"thisCycle"}'
 
         # Complete it now. An empty body uses the current time.
         api '/v1/tasks/TASK_ID/complete' --request POST
@@ -119,10 +119,9 @@ enum LocalAPIHelp {
               A task can have one project and multiple tags. <code>tagIDs</code> replaces the entire list with unique existing tag UUIDs;
               use <code>[]</code> to clear tags and <code>isStarred:false</code> to remove the star. Neither accepts <code>null</code>.
               Recurring successors inherit both fields.</td></tr>
-              <tr><td>Plan a task</td><td><code>POST /v1/tasks/TASK_ID/plan</code>: <code>{"plan":"nextWeek"}</code>.
-              Choices: <code>thisWeek</code>, <code>nextWeek</code>, <code>weekAfterNext</code>, <code>unscheduled</code>;
-              <code>week</code> and <code>day</code> require an ISO <code>date</code> field. Weeks follow Settings → Week starts on.
-              Replanning this week clears an old overdue plan without changing the due date or reminder.</td></tr>
+              <tr><td>Plan a task</td><td><code>POST /v1/tasks/TASK_ID/plan</code>: <code>{"plan":"nextCycle"}</code>.
+              Choices: <code>thisWeek</code>, <code>nextWeek</code>, <code>weekAfterNext</code>, <code>thisCycle</code>, <code>nextCycle</code>, and <code>unscheduled</code>.
+              <code>week</code>, <code>cycle</code>, and <code>day</code> require an ISO <code>date</code> field. Weeks are seven days; cycles use the app's cycle length and anchor.</td></tr>
               <tr><td>Set dates and recurrence</td><td><code>PATCH /v1/tasks/TASK_ID</code> with ISO <code>dueAt</code>, <code>reminderAt</code>,
               or <code>plannedAt</code>; <code>null</code> clears a date. <code>planGranularity</code> is <code>day</code> or <code>week</code>
               and requires a plan date. <code>repeatRule</code> is <code>{"every":6,"unit":"month","basis":"completion"}</code>:
@@ -143,11 +142,13 @@ enum LocalAPIHelp {
           <h3>Task filters</h3>
           <p><code>GET /v1/tasks</code> returns open and completed tasks unless filtered. Filters combine with AND:
           <code>status=all|open|completed</code>, <code>projectId=PROJECT_ID|none</code>, <code>tagId=TAG_ID</code>, <code>starred=true|false</code>, <code>search=TEXT</code>,
-          <code>plan=thisWeek|nextWeek|week|unscheduled</code> (with ISO <code>week</code> only for <code>plan=week</code>),
+          <code>plan=thisWeek|nextWeek|week|thisCycle|nextCycle|cycle|unscheduled</code>,
           <code>overduePlan=true|false</code>, and <code>urgent=true|false</code>.
           Date intervals use <code>dueFrom/dueBefore</code>, <code>reminderFrom/reminderBefore</code>,
           or <code>completedFrom/completedBefore</code>: inclusive start, exclusive end.</p>
-          <p>This week's open tasks include older unfinished plans. Completed tasks are grouped by actual completion week.
+          <p><code>plan=week</code> requires an ISO <code>week</code> timestamp and <code>plan=cycle</code> requires an ISO <code>cycle</code> timestamp.
+          The current week and current cycle include older unfinished plans. Completed tasks use actual completion time.</p>
+          <p>
           Search includes assigned tag names. Query fields <code>projectId</code> and <code>tagId</code> have a lowercase <code>d</code>;
           JSON fields are <code>projectID</code> and <code>tagIDs</code>.
           Use curl <code>--get --data-urlencode</code> for dates containing a <code>+</code> time-zone offset.</p>
@@ -181,6 +182,10 @@ enum LocalAPIHelp {
           <p>Read <code>GET /v1/settings</code> before making a partial <code>PATCH /v1/settings</code>. Supported fields:</p>
           <ul>
             <li><code>weekStart</code>: integer 1 (Sunday) to 7 (Saturday); default 5 (Thursday).</li>
+            <li><code>workCycleUnit</code>: <code>days</code> (default) or <code>month</code>. Calendar-month cycles start on the first day of each month.</li>
+            <li><code>workCycleDays</code>: integer 1 to 365; default 7. Sets the length in <code>days</code> mode.</li>
+            <li><code>workCycleAnchor</code>: Unix timestamp in seconds for fixed-day cycles. Values of 14, 21, and 28 days align the anchor's week to <code>weekStart</code>. Other custom lengths begin on its local date. Zero seeds the anchor from the current week's start.</li>
+            <li><code>cycleTabStyle</code>: <code>compact</code> (default) or <code>detailed</code>.</li>
             <li><code>appAppearance</code>: <code>system|light|dark</code>; <code>appTextSize</code>: <code>small|standard|large|extraLarge</code>.</li>
             <li><code>appLanguage</code>: <code>system|zh-Hans|en</code>; <code>appTimeFormat</code>: string <code>system|12|24</code>.</li>
             <li><code>taskColumns</code>: <code>one|two|three|automatic</code>; <code>taskDetails</code>: <code>expanded|titles</code>.</li>

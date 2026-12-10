@@ -297,25 +297,41 @@ public final class WorkStore: ObservableObject {
         var next = data
         var copied: [URL] = []
         do {
-            for url in urls {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard info.isRegularFile == true else { throw LedgerError.invalid("附件必须是文件：\(url.lastPathComponent)") }
-                let suffix = url.pathExtension.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(20)
-                let storedName = UUID().uuidString + (suffix.isEmpty ? "" : ".\(suffix)")
-                let attachment = Attachment(name: url.lastPathComponent, storedName: storedName, size: Int64(info.fileSize ?? 0))
-                let target = attachmentURL(attachment)
-                try files.copyItem(at: url, to: target)
-                copied.append(target)
-                try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-                next.tasks[index].attachments.append(attachment)
-            }
+            next.tasks[index].attachments += try copyAttachments(from: urls, tracking: &copied)
             next.tasks[index].updatedAt = Date()
             try commit(next)
         } catch {
             for url in copied { try? files.removeItem(at: url) }
             throw error
+        }
+    }
+
+    public func saveTask(_ task: WorkTask, importingAttachmentsFrom urls: [URL]) throws {
+        var candidate = task
+        var copied: [URL] = []
+        do {
+            candidate.attachments += try copyAttachments(from: urls, tracking: &copied)
+            try saveTask(candidate)
+        } catch {
+            for url in copied { try? files.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    private func copyAttachments(from urls: [URL], tracking copied: inout [URL]) throws -> [Attachment] {
+        try urls.map { url in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard info.isRegularFile == true else { throw LedgerError.invalid("附件必须是文件：\(url.lastPathComponent)") }
+            let suffix = url.pathExtension.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(20)
+            let storedName = UUID().uuidString + (suffix.isEmpty ? "" : ".\(suffix)")
+            let attachment = Attachment(name: url.lastPathComponent, storedName: storedName, size: Int64(info.fileSize ?? 0))
+            let target = attachmentURL(attachment)
+            try files.copyItem(at: url, to: target)
+            copied.append(target)
+            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+            return attachment
         }
     }
 

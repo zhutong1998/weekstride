@@ -19,9 +19,17 @@ struct WorkLedgerApp: App {
 
     init() {
         NSWindow.allowsAutomaticWindowTabbing = false
-        let dataDirectory = ProcessInfo.processInfo.environment["WORKLEDGER_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        originalDirectory = dataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("local.workledger")
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        let supportDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dataDirectory = bundleID.hasPrefix("local.workledger.qa.")
+            ? supportDirectory.appendingPathComponent(bundleID, isDirectory: true)
+            : ProcessInfo.processInfo.environment["WORKLEDGER_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        originalDirectory = dataDirectory ?? supportDirectory.appendingPathComponent("local.workledger")
         do {
+            if bundleID.hasPrefix("local.workledger.qa.") {
+                let information = try? originalDirectory.resourceValues(forKeys: [.isSymbolicLinkKey])
+                guard information?.isSymbolicLink != true else { throw LedgerError.invalid("测试数据目录不能是符号链接。") }
+            }
             let loaded = try WorkStore(directory: dataDirectory)
             if ProcessInfo.processInfo.arguments.contains("--add-demo-tasks") {
                 do { try loaded.addDemoTasks() }
@@ -41,7 +49,7 @@ struct WorkLedgerApp: App {
     }
 
     var body: some Scene {
-        Window(L("工作清单"), id: "main") {
+        Window(Bundle.main.bundleIdentifier?.hasPrefix("local.workledger.qa.html.") == true ? "WeekStride · HTML 预览" : L("工作清单"), id: "main") {
             Group {
                 if let startupError {
                     VStack(spacing: 18) {
@@ -212,10 +220,10 @@ struct MenuBarTask: Identifiable, Equatable {
         return singleLine.count > 36 ? String(singleLine.prefix(35)) + "…" : singleLine
     }
 
-    static func items(in data: LedgerData, relativeTo today: Date, firstWeekday: Int, calendar: Calendar = .current) -> [Self] {
-        let tasks = TaskListPolicy.tasks(in: .thisWeek, data: data, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar)
+    static func items(in data: LedgerData, relativeTo today: Date, firstWeekday: Int, calendar: Calendar = .current, cycle: WorkCycle? = nil) -> [Self] {
+        let tasks = TaskListPolicy.tasks(in: .thisWeek, data: data, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         return TaskListPolicy.visibleTasks(tasks, projects: data.projects, scope: .thisWeek, filter: .thisWeek,
-                                          search: "", relativeTo: today, firstWeekday: firstWeekday, calendar: calendar)
+                                          search: "", relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
             .map { Self(id: $0.id, title: $0.title) }
     }
 }
@@ -225,23 +233,30 @@ private struct MenuContent: View {
     let onOpenTask: (UUID) -> Void
     @AppStorage("appLanguage") private var language: AppLanguage = .system
     @AppStorage("weekStart") private var weekStart = 5
+    @AppStorage(AppWorkCycle.daysKey) private var workCycleDays = AppWorkCycle.defaultDays
+    @AppStorage(AppWorkCycle.anchorKey) private var workCycleAnchor = 0.0
+    @AppStorage(AppWorkCycle.unitKey) private var workCycleUnit = AppWorkCycle.daysUnit
     @AppStorage("runInMenuBar") private var runInMenuBar = true
     @State private var today = Calendar.current.startOfDay(for: Date())
     @State private var tasks: [MenuBarTask]
     @Environment(\.openWindow) var openWindow
+    private var workCycle: WorkCycle {
+        AppWorkCycle.make(days: workCycleDays, weekStart: weekStart, anchorTimestamp: workCycleAnchor, unit: workCycleUnit)
+    }
 
     init(store: WorkStore, onOpenTask: @escaping (UUID) -> Void) {
         self.store = store; self.onOpenTask = onOpenTask
-        _tasks = State(initialValue: MenuBarTask.items(in: store.data, relativeTo: Date(), firstWeekday: UserDefaults.standard.object(forKey: "weekStart") as? Int ?? 5))
+        let cycle = AppWorkCycle.make()
+        _tasks = State(initialValue: MenuBarTask.items(in: store.data, relativeTo: Date(), firstWeekday: cycle.firstWeekday, cycle: cycle))
     }
 
     var body: some View {
         Group {
             Button(L("打开工作清单"), action: openMainWindow)
             Divider()
-            Text(L("本周待办 \(tasks.count) 项"))
+            Text(workCycle.isWeekly ? L("本周待办 \(tasks.count) 项") : L("本周期待办 \(tasks.count) 项"))
             if tasks.isEmpty {
-                Text(L("本周没有待办任务"))
+                Text(workCycle.isWeekly ? L("本周没有待办任务") : L("本周期没有待办任务"))
             } else {
                 ForEach(tasks) { task in
                     Button {
@@ -260,10 +275,12 @@ private struct MenuContent: View {
             Button(L("退出工作清单")) { NSApp.terminate(nil) }.keyboardShortcut("q")
         }
         .environment(\.locale, language.locale)
-        .onReceive(store.$data.map { MenuBarTask.items(in: $0, relativeTo: today, firstWeekday: weekStart) }.removeDuplicates()) { next in
+        .onReceive(store.$data.map {
+            MenuBarTask.items(in: $0, relativeTo: today, firstWeekday: workCycle.firstWeekday, cycle: workCycle)
+        }.removeDuplicates()) { next in
             if tasks != next { tasks = next }
         }
-        .onChange(of: weekStart) { _, _ in refreshTasks() }
+        .onChange(of: workCycle) { _, _ in refreshTasks() }
         .onAppear { refreshTasks() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in refreshTasks() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: RunLoop.main)) { _ in refreshTasks() }
@@ -272,7 +289,7 @@ private struct MenuContent: View {
 
     private func refreshTasks() {
         today = Calendar.current.startOfDay(for: Date())
-        let next = MenuBarTask.items(in: store.data, relativeTo: today, firstWeekday: weekStart)
+        let next = MenuBarTask.items(in: store.data, relativeTo: today, firstWeekday: workCycle.firstWeekday, cycle: workCycle)
         if tasks != next { tasks = next }
     }
 

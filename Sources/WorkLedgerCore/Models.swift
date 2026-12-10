@@ -104,60 +104,64 @@ public enum TaskPlanFilter: Codable, Hashable, Identifiable {
 
     public var id: Self { self }
 
-    public init(task: WorkTask, relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) {
+    public init(task: WorkTask, relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                cycle: WorkCycle? = nil) {
         if let completedAt = task.completedAt {
-            let week = WorkPeriod.range(containing: completedAt, firstWeekday: firstWeekday, calendar: calendar)
-            let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar)
+            let week = WorkPeriod.range(containing: completedAt, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
+            let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
             if week.start == current.start { self = .thisWeek }
             else if week.start == current.end { self = .nextWeek }
             else { self = .week(week.start) }
             return
         }
         guard let plannedAt = task.plannedAt else { self = .unscheduled; return }
-        switch task.planBucket(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar) {
+        switch task.planBucket(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle) {
         case .thisWeek: self = .thisWeek
         case .nextWeek: self = .nextWeek
         case .weekAfterNext, .later:
-            self = .week(WorkPeriod.range(containing: plannedAt, firstWeekday: firstWeekday, calendar: calendar).start)
+            self = .week(WorkPeriod.range(containing: plannedAt, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).start)
         case .unscheduled: self = .unscheduled
         }
     }
 
-    public func includes(_ task: WorkTask, relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) -> Bool {
-        predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar)(task)
+    public func includes(_ task: WorkTask, relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                         cycle: WorkCycle? = nil) -> Bool {
+        predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)(task)
     }
 
-    public func predicate(relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) -> (WorkTask) -> Bool {
+    public func predicate(relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                          cycle: WorkCycle? = nil) -> (WorkTask) -> Bool {
         switch self {
         case .all: return { _ in true }
         case .thisWeek:
-            let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar)
+            let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
             return { task in
                 if let completed = task.completedAt { return WorkPeriod.contains(completed, in: current) }
                 return task.plannedAt.map { $0 < current.end } ?? false
             }
         case .nextWeek:
-            let start = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar).end
-            let interval = DateInterval(start: start, end: calendar.date(byAdding: .day, value: 7, to: start)!)
+            let start = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).end
+            let end = (cycle ?? WorkCycle(firstWeekday: firstWeekday)).shift(start, by: 1, calendar: calendar)
+            let interval = DateInterval(start: start, end: end)
             return { task in (task.completedAt ?? task.plannedAt).map { WorkPeriod.contains($0, in: interval) } ?? false }
         case .week(let anchor):
-            let interval = WorkPeriod.range(containing: anchor, firstWeekday: firstWeekday, calendar: calendar)
+            let interval = WorkPeriod.range(containing: anchor, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
             return { task in (task.completedAt ?? task.plannedAt).map { WorkPeriod.contains($0, in: interval) } ?? false }
         case .unscheduled: return { $0.completedAt == nil && $0.plannedAt == nil }
         }
     }
 
     public static func grouped(for tasks: [WorkTask], relativeTo date: Date = Date(), firstWeekday: Int,
-                               calendar: Calendar = .current) -> [(filter: Self, tasks: [WorkTask])] {
-        let thisWeek = Self.thisWeek.predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar)
-        let nextWeek = Self.nextWeek.predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar)
+                               calendar: Calendar = .current, cycle: WorkCycle? = nil) -> [(filter: Self, tasks: [WorkTask])] {
+        let thisWeek = Self.thisWeek.predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
+        let nextWeek = Self.nextWeek.predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         var weekForDate: [Date: Self] = [:]
         let groups = Dictionary(grouping: tasks) { task -> Self in
             if thisWeek(task) { return .thisWeek }
             if nextWeek(task) { return .nextWeek }
             guard let date = task.completedAt ?? task.plannedAt else { return .unscheduled }
             if let filter = weekForDate[date] { return filter }
-            let filter = Self.week(WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar).start)
+            let filter = Self.week(WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).start)
             weekForDate[date] = filter
             return filter
         }
@@ -170,13 +174,14 @@ public enum TaskPlanFilter: Codable, Hashable, Identifiable {
         }
     }
 
-    public static func options(for tasks: [WorkTask], relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current, including selected: Self? = nil) -> [Self] {
-        var weeks = Set(grouped(for: tasks, relativeTo: date, firstWeekday: firstWeekday, calendar: calendar).compactMap { group -> Date? in
+    public static func options(for tasks: [WorkTask], relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                               including selected: Self? = nil, cycle: WorkCycle? = nil) -> [Self] {
+        var weeks = Set(grouped(for: tasks, relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).compactMap { group -> Date? in
             if case .week(let start) = group.filter { return start }
             return nil
         })
         if let selected, case .week(let anchor) = selected {
-            weeks.insert(WorkPeriod.range(containing: anchor, firstWeekday: firstWeekday, calendar: calendar).start)
+            weeks.insert(WorkPeriod.range(containing: anchor, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).start)
         }
         return [.all, .thisWeek, .nextWeek] + weeks.sorted().map(Self.week) + [.unscheduled]
     }
@@ -254,29 +259,33 @@ public struct WorkTask: Codable, Identifiable, Equatable {
         return interval.map { WorkPeriod.contains(completedAt, in: $0) } ?? true
     }
 
-    public func planBucket(relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) -> TaskPlanBucket {
+    public func planBucket(relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                           cycle: WorkCycle? = nil) -> TaskPlanBucket {
         guard let plannedAt else { return .unscheduled }
-        let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar)
+        let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         if plannedAt < current.end { return .thisWeek }
-        let nextEnd = calendar.date(byAdding: .day, value: 7, to: current.end)!
+        let workCycle = cycle ?? WorkCycle(firstWeekday: firstWeekday)
+        let nextEnd = workCycle.shift(current.end, by: 1, calendar: calendar)
         if plannedAt < nextEnd { return .nextWeek }
-        let followingEnd = calendar.date(byAdding: .day, value: 14, to: current.end)!
+        let followingEnd = workCycle.shift(current.end, by: 2, calendar: calendar)
         return plannedAt < followingEnd ? .weekAfterNext : .later
     }
 
-    public func isPlanOverdue(relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) -> Bool {
+    public func isPlanOverdue(relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                              cycle: WorkCycle? = nil) -> Bool {
         guard completedAt == nil, let plannedAt else { return false }
         let today = calendar.startOfDay(for: date)
         if planGranularity == .week {
-            return WorkPeriod.range(containing: plannedAt, firstWeekday: firstWeekday, calendar: calendar).end <= today
+            return WorkPeriod.range(containing: plannedAt, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).end <= today
         }
         return calendar.startOfDay(for: plannedAt) < today
     }
 }
 
 public enum TaskPlanning {
-    public static func weekDate(offset: Int, relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current) -> Date {
-        calendar.date(byAdding: .day, value: offset * 7, to: calendar.startOfDay(for: date))!
+    public static func weekDate(offset: Int, relativeTo date: Date = Date(), firstWeekday: Int, calendar: Calendar = .current,
+                                cycle: WorkCycle? = nil) -> Date {
+        (cycle ?? WorkCycle(firstWeekday: firstWeekday)).date(offset: offset, relativeTo: date, calendar: calendar)
     }
 }
 
@@ -333,8 +342,61 @@ public enum LedgerError: LocalizedError {
     }
 }
 
+public struct WorkCycle: Equatable, Sendable {
+    public static let supportedDays = 1...365
+    public static let defaultAnchor = Date(timeIntervalSinceReferenceDate: 0)
+
+    public let firstWeekday: Int
+    public let lengthDays: Int
+    public let anchor: Date
+    public let isCalendarMonth: Bool
+
+    public var isWeekly: Bool { !isCalendarMonth && lengthDays == 7 }
+    public var alignsToWeekStart: Bool { !isCalendarMonth && [7, 14, 21, 28].contains(lengthDays) }
+
+    public init(firstWeekday: Int, lengthDays: Int = 7, anchor: Date = WorkCycle.defaultAnchor, isCalendarMonth: Bool = false) {
+        self.firstWeekday = (1...7).contains(firstWeekday) ? firstWeekday : 2
+        self.lengthDays = Self.supportedDays.contains(lengthDays) ? lengthDays : 7
+        self.anchor = anchor.timeIntervalSinceReferenceDate.isFinite ? anchor : Self.defaultAnchor
+        self.isCalendarMonth = isCalendarMonth
+    }
+
+    public func range(containing date: Date, calendar: Calendar = .current) -> DateInterval {
+        if isCalendarMonth { return calendar.dateInterval(of: .month, for: date)! }
+        if isWeekly { return WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar) }
+        let reference: Date
+        if alignsToWeekStart {
+            reference = WorkPeriod.range(containing: anchor, firstWeekday: firstWeekday, calendar: calendar).start
+        } else {
+            reference = calendar.startOfDay(for: anchor)
+        }
+        // Noon-to-noon counts whole calendar days even when a zone advances its clock at midnight.
+        let referenceNoon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: reference)!
+        let dateNoon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date)!
+        let elapsed = calendar.dateComponents([.day], from: referenceNoon, to: dateNoon).day!
+        let position = (elapsed % lengthDays + lengthDays) % lengthDays
+        let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -position, to: dateNoon)!)
+        let end = shift(start, by: 1, calendar: calendar)
+        return DateInterval(start: start, end: end)
+    }
+
+    public func date(offset: Int, relativeTo date: Date = Date(), calendar: Calendar = .current) -> Date {
+        shift(calendar.startOfDay(for: date), by: offset, calendar: calendar)
+    }
+
+    fileprivate func shift(_ date: Date, by offset: Int, calendar: Calendar) -> Date {
+        if isCalendarMonth {
+            return calendar.startOfDay(for: calendar.date(byAdding: .month, value: offset, to: date)!)
+        }
+        let shifted = calendar.date(byAdding: .day, value: offset * lengthDays, to: date)!
+        return isWeekly ? shifted : calendar.startOfDay(for: shifted)
+    }
+}
+
 public enum WorkPeriod {
-    public static func range(containing date: Date, firstWeekday: Int, calendar: Calendar = .current) -> DateInterval {
+    public static func range(containing date: Date, firstWeekday: Int, calendar: Calendar = .current,
+                             cycle: WorkCycle? = nil) -> DateInterval {
+        if let cycle { return cycle.range(containing: date, calendar: calendar) }
         let startOfDay = calendar.startOfDay(for: date)
         let weekday = calendar.component(.weekday, from: date)
         let safeFirst = (1...7).contains(firstWeekday) ? firstWeekday : 2

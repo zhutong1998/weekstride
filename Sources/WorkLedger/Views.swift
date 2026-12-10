@@ -70,9 +70,13 @@ struct TaskListStructure: Equatable {
 @MainActor
 final class TaskDraftStorage {
     let changes = CurrentValueSubject<WorkTask?, Never>(nil)
+    var pendingHTMLStep: (id: UUID, title: String, isNew: Bool)?
     var task: WorkTask? {
         get { changes.value }
-        set { if changes.value != newValue { changes.send(newValue) } }
+        set {
+            if changes.value?.id != newValue?.id { pendingHTMLStep = nil }
+            if changes.value != newValue { changes.send(newValue) }
+        }
     }
 }
 
@@ -147,9 +151,10 @@ enum TaskListRow: Identifiable {
     }
 
     static func rows(for tasks: [WorkTask], projects: [Project], scope: SidebarItem, filter: TaskPlanFilter,
-                     relativeTo today: Date, firstWeekday: Int, draft: WorkTask? = nil) -> [Self] {
+                     relativeTo today: Date, firstWeekday: Int, draft: WorkTask? = nil, cycle: WorkCycle? = nil) -> [Self] {
+        let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func cards(_ tasks: [WorkTask]) -> [Self] {
-            tasks.map { task in .task(task, projects.first { $0.id == task.projectID }) }
+            tasks.map { task in .task(task, task.projectID.flatMap { projectsByID[$0] }) }
         }
         func groups(_ tasks: [WorkTask]) -> [(Project?, [WorkTask])] {
             let byProject = Dictionary(grouping: tasks, by: \.projectID)
@@ -166,7 +171,7 @@ enum TaskListRow: Identifiable {
                     [.project(project, tasks.count, section)] + cards(tasks)
                 }
             }
-            return TaskPlanFilter.grouped(for: tasks, relativeTo: today, firstWeekday: firstWeekday).flatMap { week, tasks -> [Self] in
+            return TaskPlanFilter.grouped(for: tasks, relativeTo: today, firstWeekday: firstWeekday, cycle: cycle).flatMap { week, tasks -> [Self] in
                 var rows: [Self] = filter == .all ? [.week(week, tasks.count, section)] : []
                 for (project, values) in groups(tasks) {
                     if project.map({ scope == .project($0.id) }) != true {
@@ -199,15 +204,20 @@ struct RootView: View {
     let store: WorkStore
     @EnvironmentObject private var services: AppServices
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("weekStart") private var weekStart = 5
+    @AppStorage(AppWorkCycle.daysKey) private var workCycleDays = AppWorkCycle.defaultDays
+    @AppStorage(AppWorkCycle.anchorKey) private var workCycleAnchor = 0.0
+    @AppStorage(AppWorkCycle.unitKey) private var workCycleUnit = AppWorkCycle.daysUnit
+    @AppStorage(CycleTabStyle.defaultsKey) private var cycleTabStyle: CycleTabStyle = .compact
     @AppStorage("taskListEffect") private var listEffect: TaskListEffect = .slide
     @AppStorage("reverseTabSwipe") private var reverseTabSwipe = false
     @AppStorage("taskColumns") private var defaultColumns: TaskColumnMode = .one
     @AppStorage("taskDetails") private var defaultDetails: TaskDetailsMode = .expanded
     @AppStorage("appTextSize") private var textSize: AppTextSize = .standard
     @AppStorage("appLanguage") private var language: AppLanguage = .system
-    @ObservedObject private var dragState = TaskDragState.shared
+    @AppStorage("appTimeFormat") private var timeFormat: AppTimeFormat = .system
     @State private var displaySetting = TaskDisplaySetting()
     @State private var selection: SidebarItem? = .all
     @State private var search = ""
@@ -236,15 +246,24 @@ struct RootView: View {
     @State private var listUpdateTask: Task<Void, Never>?
     @State private var pendingListStructure: TaskListStructure?
     @State private var listSlide: TaskListSlide?
+    @State private var completedSectionExpanded = false
     @State private var listViewport = TaskListViewportState()
     @FocusState private var sidebarFocus: SidebarItem?
     @State private var searchFocused = false
+    @State private var displayMenuPresented = false
+    @State private var webDeleteTask: WorkTask?
+    private let usesHTMLWorkspace = Bundle.main.object(forInfoDictionaryKey: "WeekStrideHTMLWorkspace") as? Bool == true
 
     init(store: WorkStore) {
         self.store = store
         _listStructure = State(initialValue: TaskListStructure(data: store.data))
         _storeError = State(initialValue: store.errorMessage)
         _planFilter = State(initialValue: PlanFilterPreferences().filter(for: SidebarItem.all.planFilterPreferenceKey))
+        let defaults = UserDefaults.standard
+        let columns = defaults.string(forKey: "taskColumns").flatMap(TaskColumnMode.init(rawValue:)) ?? .one
+        let details = defaults.string(forKey: "taskDetails").flatMap(TaskDetailsMode.init(rawValue:)) ?? .expanded
+        _displaySetting = State(initialValue: TaskDisplayPreferences().setting(for: SidebarItem.all.planFilterPreferenceKey,
+                                                                               defaultColumns: columns, defaultDetails: details))
     }
 
     private var draftTask: WorkTask? {
@@ -254,6 +273,11 @@ struct RootView: View {
             if draftID != newValue?.id { draftID = newValue?.id }
         }
     }
+
+    private var workCycle: WorkCycle {
+        AppWorkCycle.make(days: workCycleDays, weekStart: weekStart, anchorTimestamp: workCycleAnchor, unit: workCycleUnit)
+    }
+    private var cycleTasksTitle: String { AppWorkCycle.currentTasksTitle }
 
     private var isHistory: Bool { selection == .completed }
     private var isTimeSensitive: Bool { TaskListPolicy.isTimeSensitive(selection ?? .all) }
@@ -281,7 +305,9 @@ struct RootView: View {
         let destination = TaskViewContext(scope: scope ?? .all, filter: filter, search: "")
         let setting = scope == selection ? displaySetting : TaskDisplayPreferences().setting(
             for: (scope ?? .all).planFilterPreferenceKey, defaultColumns: defaultColumns, defaultDetails: defaultDetails)
-        let slide = reduceMotion || listEffect == .none ? nil : TaskListSlide.between(currentContext, destination, projectIDs: listStructure.projects.map(\.id), tagIDs: listStructure.tags.map(\.id))
+        let filterOrder = cycleTabStyle == .detailed && listPageID.scope == destination.scope ? detailedCycleTabs.map(\.filter) : []
+        let slide = reduceMotion || listEffect == .none ? nil : TaskListSlide.between(currentContext, destination,
+                            projectIDs: listStructure.projects.map(\.id), tagIDs: listStructure.tags.map(\.id), filterOrder: filterOrder)
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         if slide != nil { listViewport.prepareNavigation() }
@@ -291,12 +317,17 @@ struct RootView: View {
             displaySetting = setting
             selection = scope
             planFilter = filter
+            completedSectionExpanded = false
         }
     }
 
     private func validPlanFilter(_ filter: TaskPlanFilter) -> TaskPlanFilter {
         guard case .week(let anchor) = filter else { return filter }
-        return .week(WorkPeriod.range(containing: anchor, firstWeekday: weekStart).start)
+        let start = workCycle.range(containing: anchor).start
+        let current = workCycle.range(containing: planningToday)
+        if start == current.start { return .thisWeek }
+        if start == current.end { return .nextWeek }
+        return .week(start)
     }
 
     private var planningTasks: [WorkTask] {
@@ -305,14 +336,14 @@ struct RootView: View {
 
     private var completedTasks: [WorkTask] {
         TaskListPolicy.completedTasks(in: selection ?? .all, data: listStructure.presentationData,
-                                      relativeTo: planningToday, firstWeekday: weekStart)
+                                      relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
     }
 
     private var activeProjects: [Project] { listStructure.projects.filter { !$0.isArchived } }
     private var historyInterval: DateInterval? {
         switch historyRange {
         case .all: return nil
-        case .week: return WorkPeriod.range(containing: weekAnchor, firstWeekday: weekStart, calendar: .current)
+        case .week: return workCycle.range(containing: weekAnchor)
         case .custom:
             let start = Calendar.current.startOfDay(for: customStart)
             let end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: max(customStart, customEnd)))!
@@ -323,13 +354,13 @@ struct RootView: View {
     private func tasks(in item: SidebarItem) -> [WorkTask] {
         TaskListPolicy.tasks(in: item, data: listStructure.presentationData,
                              relativeTo: item == .reminders ? services.reminderReferenceDate : planningToday,
-                             firstWeekday: weekStart, historyInterval: item == .completed ? historyInterval : nil)
+                             firstWeekday: weekStart, historyInterval: item == .completed ? historyInterval : nil, cycle: workCycle)
     }
 
     private var visibleTasks: [WorkTask] {
         TaskListPolicy.visibleTasks(tasks(in: selection ?? .all) + completedTasks, projects: listStructure.projects, tags: listStructure.tags,
                                     scope: selection ?? .all, filter: planFilter, search: "",
-                                    relativeTo: planningToday, firstWeekday: weekStart)
+                                    relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
             .filter { listStructure.matchingTaskIDs?.contains($0.id) ?? true }
     }
 
@@ -346,18 +377,13 @@ struct RootView: View {
 
     private func taskRows(for tasks: [WorkTask]) -> [TaskListRow] {
         TaskListRow.rows(for: tasks, projects: listStructure.projects, scope: selection ?? .all, filter: planFilter,
-                         relativeTo: planningToday, firstWeekday: weekStart, draft: visibleDraft)
-    }
-
-    private func thisWeekCount(in tasks: [WorkTask]) -> Int {
-        let includes = TaskPlanFilter.thisWeek.predicate(relativeTo: planningToday, firstWeekday: weekStart)
-        return tasks.lazy.filter(includes).count
+                         relativeTo: planningToday, firstWeekday: weekStart, draft: visibleDraft, cycle: workCycle)
     }
 
     private var title: String {
         switch selection ?? .all {
         case .all: return L("全部任务")
-        case .thisWeek: return L("本周任务")
+        case .thisWeek: return cycleTasksTitle
         case .starred: return L("星标任务")
         case .upcoming: return L("即将到期")
         case .overdue: return L("已逾期")
@@ -374,42 +400,43 @@ struct RootView: View {
         let hasVisibleDraft = visibleDraft != nil
         let pageIsHistory = isHistory
         let pageIsTimeSensitive = isTimeSensitive
-        let all = tasks(in: .all)
-        let upcoming = tasks(in: .upcoming)
-        let starred = tasks(in: .starred)
-        let overdue = tasks(in: .overdue)
-        let reminders = tasks(in: .reminders)
-        let scoped = tasks(in: selection ?? .all)
-        let allWeekCount = thisWeekCount(in: all)
+        let counts = TaskListPolicy.pendingCounts(data: listStructure.presentationData, relativeTo: planningToday,
+                                                  reminderReference: services.reminderReferenceDate, firstWeekday: weekStart, cycle: workCycle)
+        let all = counts[.all, default: .init()]
+        let upcoming = counts[.upcoming, default: .init()]
+        let starred = counts[.starred, default: .init()]
+        let overdue = counts[.overdue, default: .init()]
+        let reminders = counts[.reminders, default: .init()]
+        let scoped = counts[selection ?? .all, default: .init()]
         let pageID = listPageID
         NavigationSplitView {
             VStack(spacing: 0) {
                 List {
                     Section(L("工作台")) {
-                        sidebarRow(L("全部任务"), symbol: "square.stack.3d.up", item: .all, count: all.count, weekCount: allWeekCount)
-                        sidebarRow(L("本周任务"), symbol: "calendar.badge.clock", item: .thisWeek, weekCount: allWeekCount)
-                        sidebarRow(L("星标任务"), symbol: "star", item: .starred, count: starred.count, weekCount: thisWeekCount(in: starred))
-                        sidebarRow(L("即将到期"), symbol: "calendar", item: .upcoming, count: upcoming.count, weekCount: thisWeekCount(in: upcoming))
-                        sidebarRow(L("已逾期"), symbol: "exclamationmark.circle", item: .overdue, count: overdue.count, weekCount: thisWeekCount(in: overdue))
-                        if !reminders.isEmpty || selection == .reminders {
-                            sidebarRow(L("待处理提醒"), symbol: "bell.badge", item: .reminders, count: reminders.count)
+                        sidebarRow(L("全部任务"), symbol: "square.stack.3d.up", item: .all, count: all.total, weekCount: all.thisWeek)
+                        sidebarRow(cycleTasksTitle, symbol: "calendar.badge.clock", item: .thisWeek, weekCount: all.thisWeek)
+                        sidebarRow(L("星标任务"), symbol: "star", item: .starred, count: starred.total, weekCount: starred.thisWeek)
+                        sidebarRow(L("即将到期"), symbol: "calendar", item: .upcoming, count: upcoming.total, weekCount: upcoming.thisWeek)
+                        sidebarRow(L("已逾期"), symbol: "exclamationmark.circle", item: .overdue, count: overdue.total, weekCount: overdue.thisWeek)
+                        if reminders.total > 0 || selection == .reminders {
+                            sidebarRow(L("待处理提醒"), symbol: "bell.badge", item: .reminders, count: reminders.total)
                         }
                         sidebarRow(L("已完成"), symbol: "checkmark.circle", item: .completed)
                     }
                     Section {
                         ForEach(activeProjects) { project in
-                            let tasks = listStructure.presentationData.tasks.filter { $0.projectID == project.id && $0.completedAt == nil }
+                            let counts = counts[.project(project.id), default: .init()]
                             Button { selectScope(.project(project.id)) } label: {
                             SidebarHoverRow(selected: selection == .project(project.id), dropColor: Color(hex: project.colorHex), onTaskDrop: { moveTask($0, toProject: project.id) }) {
                                 HStack {
                                     Circle().fill(Color(hex: project.colorHex)).frame(width: 9, height: 9)
                                     Text(project.name).lineLimit(1)
                                     Spacer()
-                                    ThisWeekBadge(count: thisWeekCount(in: tasks))
-                                    if !tasks.isEmpty {
-                                        Text("\(tasks.count)")
+                                    ThisWeekBadge(count: counts.thisWeek)
+                                    if counts.total > 0 {
+                                        Text("\(counts.total)")
                                             .appFont(.caption).foregroundStyle(.secondary)
-                                            .accessibilityLabel(L("共 \(tasks.count) 项未完成任务"))
+                                            .accessibilityLabel(L("共 \(counts.total) 项未完成任务"))
                                     }
                                 }
                             }
@@ -446,7 +473,7 @@ struct RootView: View {
                         }
                     } header: { Text(L("项目")) }
                     Section {
-                        ForEach(listStructure.tags) { tag in tagSidebarRow(tag) }
+                        ForEach(listStructure.tags) { tag in tagSidebarRow(tag, counts: counts[.tag(tag.id), default: .init()]) }
                         HoverGlassButton(action: { showNewTag = true }) {
                             Image(systemName: "plus").appFont(.system(size: 16, weight: .medium))
                         }
@@ -456,7 +483,7 @@ struct RootView: View {
                 }.listStyle(.sidebar)
                     .onMoveCommand { direction in
                         let items: [SidebarItem] = [.all, .thisWeek, .starred, .upcoming, .overdue]
-                            + (reminders.isEmpty && selection != .reminders ? [] : [.reminders])
+                            + (reminders.total == 0 && selection != .reminders ? [] : [.reminders])
                             + [.completed] + activeProjects.map { .project($0.id) } + listStructure.tags.map { .tag($0.id) }
                         guard let index = items.firstIndex(of: selection ?? .all) else { return }
                         if direction == .up { let target = items[max(0, index - 1)]; selectScope(target); sidebarFocus = selection }
@@ -476,63 +503,43 @@ struct RootView: View {
                     if isHistory {
                         periodControls.padding(.top, 18)
                         Divider()
-                    } else if (selection != .thisWeek && !isTimeSensitive) || dragState.taskID != nil {
-                        planningFilterControls
-                            .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 2)
-                    }
-                    GeometryReader { viewport in
-                        TaskListViewport(state: listViewport, page: pageID, slide: listSlide, effect: listEffect, reduceMotion: reduceMotion, resetScroll: taskReveal == nil) {
-                            ScrollViewReader { proxy in
-                                let singleColumn = displaySetting.columns == .one
-                                Group {
-                                    if singleColumn {
-                                        singleColumnTasks(rows: rows, width: viewport.size.width, history: pageIsHistory, timeSensitive: pageIsTimeSensitive, page: pageID, proxy: proxy)
-                                    } else {
-                                        multiColumnTasks(rows: rows, width: viewport.size.width, history: pageIsHistory, timeSensitive: pageIsTimeSensitive, page: pageID, proxy: proxy)
-                                    }
-                                }
-                                .modifier(TaskListScrollActivity())
-                                .overlay {
-                                    if visible.isEmpty && !hasVisibleDraft {
-                                        emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    }
-                                }
-                                .task(id: taskReveal) {
-                                    guard let request = taskReveal else { return }
-                                    await Task.yield()
-                                    guard !Task.isCancelled, pageID == listPageID, taskReveal?.id == request.id else { return }
-                                    if singleColumn {
-                                        withAnimation(reduceMotion || !request.animatedScroll ? nil : .easeInOut(duration: 0.22)) {
-                                            proxy.scrollTo("task:\(request.taskID)", anchor: draftID == request.taskID ? .top : .center)
-                                        }
-                                    } else if let row = gridRows(rows, width: viewport.size.width).first(where: { $0.tasks.contains { $0.id == "task:\(request.taskID)" } }) {
-                                        withAnimation(reduceMotion || !request.animatedScroll ? nil : .easeInOut(duration: 0.22)) {
-                                            proxy.scrollTo(row.id, anchor: draftID == request.taskID ? .top : .center)
-                                        }
-                                    }
-                                }
+                    } else {
+                        TaskDragActivity { isDragging in
+                            if (selection != .thisWeek && !isTimeSensitive) || isDragging {
+                                planningFilterControls(isDragging: isDragging)
+                                    .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 2)
                             }
-                            .frame(width: viewport.size.width, height: viewport.size.height)
-                            .background(Color(nsColor: .windowBackgroundColor))
                         }
-                        .frame(width: viewport.size.width, height: viewport.size.height)
                     }
-                    .clipped()
+                    Group {
+                        if usesHTMLWorkspace {
+                            htmlTaskArea(rows: rows, isEmpty: visible.isEmpty)
+                        } else {
+                            nativeTaskArea(rows: rows, pageID: pageID, pageIsHistory: pageIsHistory,
+                                           pageIsTimeSensitive: pageIsTimeSensitive, isEmpty: visible.isEmpty && !hasVisibleDraft)
+                        }
+                    }.background {
+                        TaskDragActivity { isDragging in
+                            TaskTabSwipeBoundary(enabled: !isHistory && !isTimeSensitive && selection != .thisWeek && !isDragging,
+                                                 reverseDirection: reverseTabSwipe, onSwipe: swipePlanFilter)
+                        }
+                    }
                 }
-                .background(TaskTabSwipeBoundary(enabled: !isHistory && !isTimeSensitive && selection != .thisWeek && dragState.taskID == nil,
-                                                 reverseDirection: reverseTabSwipe,
-                                                 onSwipe: swipePlanFilter))
                 operationBar
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: operationNotice != nil)
             }.background(Color(nsColor: .windowBackgroundColor))
                 .navigationTitle(title)
                 .hideStandardToolbarTitle()
-                .toolbar { scopeToolbar(count: scoped.count, weekCount: isHistory ? 0 : thisWeekCount(in: scoped)) }
+                .toolbar {
+                    scopeToolbar(count: isHistory ? tasks(in: .completed).count : scoped.total,
+                                 weekCount: scoped.thisWeek, hasPendingReminders: reminders.total > 0)
+                }
                 .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
                 .toolbarBackground(.visible, for: .windowToolbar)
         }
         .frame(minWidth: 950, minHeight: 620)
         .environment(\.taskPlanningDay, planningToday)
+        .environment(\.workCycle, workCycle)
         .environment(\.locale, language.locale)
         .onAppear(perform: loadDisplaySetting)
         .onChange(of: defaultColumns) { _, _ in loadDisplaySetting() }
@@ -550,6 +557,13 @@ struct RootView: View {
             Button(L("删除标签"), role: .destructive) { deleteSelectedTag() }
             Button(L("取消"), role: .cancel) { deletingTag = nil }
         } message: { Text(L("只移除标签，任务和所属项目会保留。")) }
+        .confirmationDialog(L("删除这项任务？"), isPresented: Binding(get: { webDeleteTask != nil }, set: { if !$0 { webDeleteTask = nil } }),
+                            titleVisibility: .visible, presenting: webDeleteTask) { task in
+            Button(L("删除任务"), role: .destructive) { deleteHTMLTask(task.id) }
+            Button(L("取消"), role: .cancel) {}
+        } message: { task in
+            Text(L("「\(task.title)」会被删除，之后可通过编辑菜单撤销。"))
+        }
         .onReceive(store.$data) { data in
             receiveListStructure(TaskListStructure(data: data, search: search))
         }
@@ -569,7 +583,7 @@ struct RootView: View {
             let next = TaskListStructure(data: store.data, search: query)
             if listStructure != next { listStructure = next }
         }
-        .onChange(of: weekStart, initial: true) { _, _ in
+        .onChange(of: workCycle, initial: true) { _, _ in
             let next = validPlanFilter(planFilter)
             if planFilter != next { listSlide = nil; planFilter = next }
         }
@@ -650,36 +664,36 @@ struct RootView: View {
         }
     }
 
-    @ToolbarContentBuilder private func scopeToolbar(count: Int, weekCount: Int) -> some ToolbarContent {
+    @ToolbarContentBuilder private func scopeToolbar(count: Int, weekCount: Int, hasPendingReminders: Bool) -> some ToolbarContent {
         if #available(macOS 26.0, *) {
             // Measure both controls together to keep native toolbar sizing stable.
             ToolbarItem(id: "taskScope", placement: .navigation) {
                 HStack(spacing: 4) {
-                    ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection, projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: !tasks(in: .reminders).isEmpty)
+                    ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection, projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: hasPendingReminders)
                     addTaskButton
                 }.accessibilityElement(children: .contain)
             }.sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .navigation)
         } else {
             ToolbarItem(placement: .navigation) {
-                ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection, projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: !tasks(in: .reminders).isEmpty)
+                ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection, projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: hasPendingReminders)
             }
             ToolbarItem(placement: .navigation) { addTaskButton }
         }
-        ToolbarItem(placement: .automatic) { displayMenu }
         if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .automatic) { searchField }
+            ToolbarItem(id: "taskTools", placement: .automatic) { taskTools }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .automatic) { searchField }
+            ToolbarItem(placement: .automatic) { taskTools }
         }
     }
 
-    private var searchField: some View {
-        NativeTaskSearchField(text: $search, focused: Binding(get: { searchFocused }, set: { searchFocused = $0 }),
-                              placeholder: L("搜索任务、备注、附件"))
-            .frame(width: 190, height: 28 * textSize.scale)
-            .help(L("搜索任务、备注和附件（⌘F），按 Esc 退出搜索输入"))
+    private var taskTools: some View {
+        HStack(spacing: 6) {
+            TaskDragActivity { isDragging in displayMenu.disabled(isDragging) }
+            ToolbarTaskSearchField(text: $search, focused: $searchFocused)
+                .help(L("搜索任务、备注和附件（⌘F），按 Esc 退出搜索输入"))
+        }
     }
 
     private func clearSearchFocus() {
@@ -707,7 +721,7 @@ struct RootView: View {
             let plannedAt: Date?
             switch planFilter {
             case .all, .thisWeek: plannedAt = planningToday
-            case .nextWeek: plannedAt = TaskPlanning.weekDate(offset: 1, relativeTo: planningToday, firstWeekday: weekStart)
+            case .nextWeek: plannedAt = workCycle.date(offset: 1, relativeTo: planningToday)
             case .week(let date): plannedAt = date
             case .unscheduled: plannedAt = nil
             }
@@ -752,16 +766,15 @@ struct RootView: View {
         if today != planningToday { planningToday = today }
     }
 
-    private func tagSidebarRow(_ tag: TaskTag) -> some View {
-        let tasks = tasks(in: .tag(tag.id))
+    private func tagSidebarRow(_ tag: TaskTag, counts: TaskListPolicy.Counts) -> some View {
         return Button { selectScope(.tag(tag.id)) } label: {
             SidebarHoverRow(selected: selection == .tag(tag.id), dropColor: Color(hex: tag.colorHex), onTaskDrop: { addTag($0, tagID: tag.id) }) {
                 HStack {
                     Image(systemName: "tag").foregroundStyle(Color(hex: tag.colorHex)).frame(width: 13)
                     Text(tag.name).lineLimit(1)
                     Spacer()
-                    ThisWeekBadge(count: thisWeekCount(in: tasks))
-                    if !tasks.isEmpty { Text("\(tasks.count)").appFont(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                    ThisWeekBadge(count: counts.thisWeek)
+                    if counts.total > 0 { Text("\(counts.total)").appFont(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                 }
             }
         }
@@ -819,6 +832,335 @@ struct RootView: View {
         }
     }
 
+    private func nativeTaskArea(rows: [TaskListRow], pageID: TaskListPageID, pageIsHistory: Bool,
+                                pageIsTimeSensitive: Bool, isEmpty: Bool) -> some View {
+        let displayedRows: [TaskListRow]
+        if pageID.collapsesCompletedSection, !completedSectionExpanded, let index = rows.firstIndex(where: { $0.id == "completed" }) {
+            displayedRows = Array(rows[...index])
+        } else { displayedRows = rows }
+        return GeometryReader { viewport in
+            TaskListViewport(state: listViewport, page: pageID, slide: listSlide, effect: listEffect, reduceMotion: reduceMotion, resetScroll: taskReveal == nil) {
+                ScrollViewReader { proxy in
+                    let singleColumn = displaySetting.columns == .one
+                    Group {
+                        if singleColumn {
+                            singleColumnTasks(rows: displayedRows, width: viewport.size.width, history: pageIsHistory, timeSensitive: pageIsTimeSensitive, page: pageID, proxy: proxy)
+                        } else {
+                            multiColumnTasks(rows: displayedRows, width: viewport.size.width, history: pageIsHistory, timeSensitive: pageIsTimeSensitive, page: pageID, proxy: proxy)
+                        }
+                    }
+                    .modifier(TaskListScrollActivity())
+                    .overlay {
+                        if isEmpty {
+                            emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .task(id: taskReveal) {
+                        guard let request = taskReveal else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, pageID == listPageID, taskReveal?.id == request.id else { return }
+                        if singleColumn {
+                            withAnimation(reduceMotion || !request.animatedScroll ? nil : .easeInOut(duration: 0.22)) {
+                                proxy.scrollTo("task:\(request.taskID)", anchor: draftID == request.taskID ? .top : .center)
+                            }
+                        } else if let row = gridRows(displayedRows, width: viewport.size.width).first(where: { $0.tasks.contains { $0.id == "task:\(request.taskID)" } }) {
+                            withAnimation(reduceMotion || !request.animatedScroll ? nil : .easeInOut(duration: 0.22)) {
+                                proxy.scrollTo(row.id, anchor: draftID == request.taskID ? .top : .center)
+                            }
+                        }
+                    }
+                }
+                .frame(width: viewport.size.width, height: viewport.size.height)
+                .background(Color(nsColor: .windowBackgroundColor))
+            }
+            .frame(width: viewport.size.width, height: viewport.size.height)
+        }
+        .clipped()
+    }
+
+    private func htmlTaskArea(rows: [TaskListRow], isEmpty: Bool) -> some View {
+        let draft = visibleDraft
+        return GeometryReader { viewport in
+            HTMLTaskWorkspace(
+                store: store, rows: rows,
+                presentation: HTMLTaskPresentation(
+                    page: listPageID, slide: listSlide, effect: listEffect, reduceMotion: reduceMotion,
+                    columns: displaySetting.columns.columnCount(availableWidth: viewport.size.width - 56, textScale: textSize.scale),
+                    textScale: textSize.scale, detailsMode: displaySetting.details, language: language.localeIdentifier,
+                    dark: colorScheme == .dark, draft: draft, planningToday: planningToday, weekStart: weekStart,
+                    isHistory: isHistory, emptyTitle: "", emptyDetail: "", reveal: taskReveal,
+                    isTimeSensitive: isTimeSensitive, timeFormat: timeFormat, cycle: workCycle),
+                onAction: handleHTMLTaskAction, nativeEditor: htmlNativeEditor,
+                draftStorage: draftStorage,
+                onFinishDraft: { finishHTMLDraft($0, follow: false, discardEmpty: true) }
+            )
+            .overlay {
+                if isEmpty && draft == nil { emptyState.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
+        }
+        .clipped()
+    }
+
+    private func htmlNativeEditor(_ action: HTMLTaskAction, close: @escaping () -> Void) -> AnyView? {
+        guard let task = draftTask?.id == action.taskID ? draftTask : store.data.tasks.first(where: { $0.id == action.taskID }) else { return nil }
+        return AnyView(htmlEditorContent(action, task: task, close: close)
+            .environmentObject(services)
+            .environment(\.taskDetailsMode, .expanded)
+            .environment(\.taskPlanningDay, planningToday)
+            .environment(\.workCycle, workCycle)
+            .environment(\.appTextScale, textSize.scale)
+            .environment(\.locale, language.locale)
+            .environment(\.colorScheme, colorScheme))
+    }
+
+    @ViewBuilder private func htmlEditorContent(_ action: HTMLTaskAction, task: WorkTask, close: @escaping () -> Void) -> some View {
+        let isDraft = task.id == draftID
+        switch action.field {
+        case "plan":
+            let title = task.completedAt != nil && task.plannedAt != nil
+                ? (task.planGranularity == .week ? (workCycle.isWeekly ? L("按周") : L("按周期")) : L("具体日期"))
+                : AppWorkCycle.planTitle(task.planBucket(relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle), cycle: workCycle)
+            TaskPlanPicker(date: .constant(task.plannedAt), granularity: .constant(task.planGranularity), expanded: .constant(true),
+                           currentTitle: title, detail: "", isOverdue: task.isPlanOverdue(relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
+                           onlyChoices: true) { date, granularity in
+                do {
+                    try changeHTMLPlan(task.id, date: date, granularity: granularity)
+                    close()
+                } catch { self.error = localizedError(error) }
+            }
+            .padding(14)
+        case "planDate":
+            TaskDatePicker(initialDate: task.plannedAt ?? planningToday, title: L("计划日期"), usesWorkCycle: true) { date in
+                do {
+                    try changeHTMLPlan(task.id, date: date, granularity: .day)
+                    close()
+                } catch { self.error = localizedError(error) }
+            } onCancel: { close() }
+        case "reminder", "due", "completionDate":
+            let reminder = action.field == "reminder"
+            let completion = action.field == "completionDate"
+            let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: planningToday) ?? planningToday
+            let nextReminder = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+            let initial = completion ? task.completedAt ?? planningToday : (reminder ? task.reminderAt ?? nextReminder : task.dueAt ?? planningToday)
+            let title = completion ? L("完成日期") : (reminder ? L("提醒日期") : L("截止日期"))
+            TaskDatePicker(initialDate: initial, includesTime: reminder, title: title) { date in
+                do {
+                    if completion { try store.setCompletionDate(taskID: task.id, at: date) }
+                    else {
+                        try updateHTMLTask(task.id) { value in
+                            if reminder { value.reminderAt = date }
+                            else { value.dueAt = date }
+                        }
+                    }
+                    close()
+                } catch { self.error = localizedError(error) }
+            } onCancel: { close() }
+        case "tags", "recurrence", "attachments":
+            HTMLTaskSupplementEditor(
+                store: store, task: task, field: action.field ?? "", itemID: action.itemID, close: close,
+                updateDraft: isDraft ? { try updateHTMLTask(task.id, $0) } : nil,
+                importDraftFiles: isDraft ? { try stageHTMLDraftFiles($0, id: task.id) } : nil,
+                draftAttachmentURL: isDraft ? { HTMLDraftAttachments(taskID: task.id).url(for: $0) } : nil,
+                removeDraftAttachment: isDraft ? { try removeHTMLDraftAttachment($0, taskID: task.id) } : nil
+            ).padding(14)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func changeHTMLPlan(_ id: UUID, date: Date?, granularity: TaskPlanGranularity?) throws {
+        let origin = currentContext
+        let before = store.data.tasks.first { $0.id == id }
+        try updateHTMLTask(id) {
+            $0.plannedAt = date
+            $0.planGranularity = date == nil ? nil : granularity
+        }
+        if let before, let after = store.data.tasks.first(where: { $0.id == id }),
+           before.plannedAt != after.plannedAt || before.planGranularity != after.planGranularity {
+            handleTaskOperation(.planned(before: before, after: after), from: origin)
+        }
+    }
+
+    private func updateHTMLTask(_ id: UUID, _ change: (inout WorkTask) -> Void) throws {
+        if var draft = draftTask, draft.id == id {
+            change(&draft)
+            draftTask = draft
+        } else { try store.updateTask(id: id, change) }
+    }
+
+    private func stageHTMLDraftFiles(_ urls: [URL], id: UUID) throws {
+        guard var draft = draftTask, draft.id == id else { return }
+        draft.attachments += try HTMLDraftAttachments(taskID: id).stage(urls)
+        draftTask = draft
+    }
+
+    private func removeHTMLDraftAttachment(_ id: UUID, taskID: UUID) throws {
+        guard var draft = draftTask, draft.id == taskID,
+              let attachment = draft.attachments.first(where: { $0.id == id }) else { return }
+        try HTMLDraftAttachments(taskID: taskID).remove(attachment)
+        draft.attachments.removeAll { $0.id == id }
+        draftTask = draft
+    }
+
+    @discardableResult private func finishHTMLDraft(_ id: UUID, follow: Bool = true, discardEmpty: Bool = false) -> Bool {
+        guard var draft = draftTask, draft.id == id else { return true }
+        if let step = draftStorage.pendingHTMLStep {
+            if let index = draft.subtasks.firstIndex(where: { $0.id == step.id }) {
+                if step.title.isEmpty { draft.subtasks.remove(at: index) }
+                else { draft.subtasks[index].title = step.title }
+            } else if step.isNew && !step.title.isEmpty {
+                draft.subtasks.append(Subtask(id: step.id, title: step.title))
+            }
+        }
+        let files = HTMLDraftAttachments(taskID: id)
+        if discardEmpty && draft.isEmptyDraft {
+            draftTask = nil
+            files.discard()
+            return true
+        }
+        draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !draft.title.isEmpty else {
+            if discardEmpty { error = L("请先填写任务名称。") }
+            return false
+        }
+        do {
+            let urls = draft.attachments.map(files.url(for:))
+            draft.attachments.removeAll()
+            try store.saveTask(draft, importingAttachmentsFrom: urls)
+            draftTask = nil
+            files.discard()
+            if follow {
+                let origin = currentContext
+                revealTask(id, animatedScroll: false)
+                DispatchQueue.main.async {
+                    guard TaskListPolicy.shouldFollowCreatedTask(id, currentDraftID: draftID, reveal: taskReveal,
+                                                                origin: origin, current: currentContext),
+                          let saved = store.data.tasks.first(where: { $0.id == id }), saved.completedAt == nil else { return }
+                    _ = followTask(saved, after: .created, from: origin)
+                }
+            }
+            return true
+        } catch {
+            self.error = localizedError(error)
+            return false
+        }
+    }
+
+    private func handleHTMLDraftEdit(_ action: HTMLTaskAction) throws {
+        if action.kind == .edit, action.field == "draftStep" || action.field == "draftNewStep", let id = action.itemID {
+            let value = action.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            draftStorage.pendingHTMLStep = (id, value, action.field == "draftNewStep")
+            return
+        }
+        if [.stepAdd, .stepEdit, .stepRemove].contains(action.kind), draftStorage.pendingHTMLStep?.id == action.itemID {
+            draftStorage.pendingHTMLStep = nil
+        }
+        try updateHTMLTask(action.taskID) { draft in
+            let value = action.value ?? ""
+            let step = action.itemID.flatMap { id in draft.subtasks.firstIndex { $0.id == id } }
+            switch action.kind {
+            case .edit:
+                switch action.field {
+                case "title": draft.title = value
+                case "details": draft.details = value
+                case "notes": draft.notes = value
+                default: break
+                }
+            case .star: draft.isStarred.toggle()
+            case .stepToggle:
+                if let step { draft.subtasks[step].completedAt = draft.subtasks[step].completedAt == nil ? Date() : nil }
+            case .stepAdd:
+                let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                let id = action.itemID ?? UUID()
+                if !title.isEmpty, !draft.subtasks.contains(where: { $0.id == id }) { draft.subtasks.append(Subtask(id: id, title: title)) }
+            case .stepEdit:
+                guard let step else { break }
+                let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if title.isEmpty { draft.subtasks.remove(at: step) }
+                else { draft.subtasks[step].title = title }
+            case .stepRemove:
+                if let step { draft.subtasks.remove(at: step) }
+            default: break
+            }
+        }
+    }
+
+    private func handleHTMLTaskAction(_ action: HTMLTaskAction) {
+        let origin = currentContext
+        do {
+            switch action.kind {
+            case .edit, .toggle, .star, .stepToggle, .stepEdit, .stepAdd, .stepRemove:
+                if action.taskID == draftID {
+                    if action.kind != .toggle { try handleHTMLDraftEdit(action); return }
+                    guard finishHTMLDraft(action.taskID, follow: false) else { return }
+                }
+                if let event = try HTMLTaskActions.execute(action, in: store, undoManager: NSApp.keyWindow?.undoManager) {
+                    handleTaskOperation(event, from: origin)
+                }
+            case .draftCommit:
+                finishHTMLDraft(action.taskID)
+            case .planPreset:
+                switch action.value {
+                case "thisWeek", "nextWeek":
+                    let day = workCycle.date(offset: action.value == "thisWeek" ? 0 : 1, relativeTo: planningToday)
+                    try changeHTMLPlan(action.taskID, date: day, granularity: .week)
+                case "unscheduled": try changeHTMLPlan(action.taskID, date: nil, granularity: nil)
+                default: break
+                }
+            case .delete:
+                if action.taskID == draftID {
+                    draftTask = nil
+                    HTMLDraftAttachments(taskID: action.taskID).discard()
+                    return
+                }
+                webDeleteTask = store.data.tasks.first { $0.id == action.taskID }
+            case .attachment:
+                let draft = draftTask?.id == action.taskID ? draftTask : nil
+                let task = draft ?? store.data.tasks.first { $0.id == action.taskID }
+                guard let attachment = task?.attachments.first(where: { $0.id == action.itemID }) else { return }
+                let url = draft == nil ? store.attachmentURL(attachment) : HTMLDraftAttachments(taskID: action.taskID).url(for: attachment)
+                if !NSWorkspace.shared.open(url) {
+                    error = L("无法打开附件，请检查文件是否存在，以及是否安装了对应的应用。")
+                }
+            case .fileDrop:
+                let urls = action.files.filter(\.isFileURL)
+                guard !urls.isEmpty else { return }
+                if action.taskID == draftID { try stageHTMLDraftFiles(urls, id: action.taskID) }
+                else { try store.addAttachments(urls: urls, to: action.taskID) }
+            case .dateRemove:
+                try updateHTMLTask(action.taskID) { task in
+                    switch action.field {
+                    case "reminder": task.reminderAt = nil
+                    case "due":
+                        task.dueAt = nil
+                        task.scheduleAnchor = nil
+                        if task.repeatRule?.basis == .schedule { task.repeatRule?.basis = .completion }
+                    case "recurrence":
+                        task.repeatRule = nil
+                        task.scheduleAnchor = nil
+                    default: break
+                    }
+                }
+            case .navigate:
+                if let id = action.itemID { openTask(id) }
+            case .focus, .nativeEditor, .drag, .editState:
+                break
+            }
+        } catch { self.error = localizedError(error) }
+    }
+
+    private func deleteHTMLTask(_ id: UUID) {
+        do {
+            let deleted = try store.deleteTask(id: id)
+            let manager = NSApp.keyWindow?.undoManager
+            manager?.registerUndo(withTarget: store) { target in
+                do { try target.restoreDeletedTask(deleted) }
+                catch { target.errorMessage = L("无法撤销删除：\(localizedError(error))") }
+            }
+            manager?.setActionName(L("删除任务"))
+        } catch { self.error = localizedError(error) }
+    }
+
     private func taskCardContent(_ task: WorkTask, project: Project?, history: Bool, timeSensitive: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if timeSensitive || task.isStarred {
@@ -843,7 +1185,7 @@ struct RootView: View {
                                                                           origin: origin, current: currentContext),
                                    let saved = store.data.tasks.first(where: { $0.id == task.id }), saved.completedAt == nil,
                                    let destination = TaskNavigation.destination(for: saved, after: .created, from: origin,
-                                                                                relativeTo: planningToday, firstWeekday: weekStart),
+                                                                                relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
                                    destination != origin else { return }
                              _ = followTask(saved, after: .created, from: origin)
                          }
@@ -892,7 +1234,11 @@ struct RootView: View {
         let drafts = visibleDraft.map { task in
             [TaskGridSection(headings: [], tasks: [.task(task, listStructure.projects.first { $0.id == task.projectID })])]
         } ?? []
-        return drafts + TaskGridSection.rows(saved, columns: columns)
+        let sections = TaskGridSection.rows(saved, columns: columns)
+        if let last = saved.last, case .completed = last {
+            return drafts + sections + [TaskGridSection(headings: [last], tasks: [])]
+        }
+        return drafts + sections
     }
 
     private func multiColumnTasks(rows: [TaskListRow], width: CGFloat, history: Bool, timeSensitive: Bool, page: TaskListPageID, proxy: ScrollViewProxy) -> some View {
@@ -960,7 +1306,7 @@ struct RootView: View {
                         setListLocation(.completed, filter: .all)
                     } else {
                         setListLocation(task.projectID.map(SidebarItem.project) ?? .all,
-                                        filter: TaskPlanFilter(task: task, relativeTo: planningToday, firstWeekday: weekStart))
+                                        filter: TaskPlanFilter(task: task, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle))
                     }
                 }
                 revealTask(id, animatedScroll: false)
@@ -992,12 +1338,16 @@ struct RootView: View {
     }
 
     private func revealTask(_ id: UUID, animatedScroll: Bool = true) {
+        if !usesHTMLWorkspace, listPageID.collapsesCompletedSection,
+           store.data.tasks.contains(where: { $0.id == id && $0.completedAt != nil }) {
+            completedSectionExpanded = true
+        }
         highlightedTaskID = id
         taskReveal = TaskReveal(taskID: id, animatedScroll: animatedScroll)
     }
 
     @discardableResult private func followTask(_ task: WorkTask, after action: TaskNavigation.Action, from origin: TaskViewContext) -> Bool {
-        guard let destination = TaskNavigation.destination(for: task, after: action, from: origin, relativeTo: planningToday, firstWeekday: weekStart),
+        guard let destination = TaskNavigation.destination(for: task, after: action, from: origin, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
               applyContext(destination) else { return false }
         revealTask(task.id, animatedScroll: destination == origin)
         return destination != origin
@@ -1010,7 +1360,7 @@ struct RootView: View {
                   current.plannedAt == after.plannedAt, current.planGranularity == after.planGranularity,
                   current.completedAt == after.completedAt else { return }
             let followed = followTask(current, after: .planned, from: origin)
-            let target = planFilterTitle(TaskPlanFilter(task: current, relativeTo: planningToday, firstWeekday: weekStart))
+            let target = planFilterTitle(TaskPlanFilter(task: current, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle))
             operationNotice = TaskOperationNotice(taskID: current.id, title: current.title, message: L("已安排到\(target)"), symbol: "calendar", undo: .plan(before: before, after: after), origin: followed ? origin : nil)
         case .completed(let result):
             guard !result.alreadyCompleted, store.data.tasks.first(where: { $0.id == result.task.id })?.completedAt == result.task.completedAt else { return }
@@ -1040,7 +1390,7 @@ struct RootView: View {
         }
         let origin = currentContext
         let previous = operationNotice
-        guard let destination = TaskNavigation.destination(for: task, after: .open, from: origin, relativeTo: planningToday, firstWeekday: weekStart),
+        guard let destination = TaskNavigation.destination(for: task, after: .open, from: origin, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
               applyContext(destination) else { return }
         revealTask(id, animatedScroll: destination == origin)
         if var notice = previous, notice.taskID == id {
@@ -1116,11 +1466,11 @@ struct RootView: View {
     private func planFilterTitle(_ filter: TaskPlanFilter) -> String {
         switch filter {
         case .all: return L("全部")
-        case .thisWeek: return L("本周")
-        case .nextWeek: return L("下周")
+        case .thisWeek: return L("本周期")
+        case .nextWeek: return L("下周期")
         case .unscheduled: return L("未安排")
         case .week(let date):
-            let interval = WorkPeriod.range(containing: date, firstWeekday: weekStart)
+            let interval = workCycle.range(containing: date)
             return "\(dayText(interval.start)) — \(dayText(interval.end.addingTimeInterval(-1)))"
         }
     }
@@ -1131,8 +1481,8 @@ struct RootView: View {
             Text("\(count)").appFont(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 .accessibilityLabel(L("\(count) 项任务"))
             if let offset = [TaskPlanFilter.thisWeek: 0, .nextWeek: 1][filter] {
-                let date = TaskPlanning.weekDate(offset: offset, relativeTo: planningToday, firstWeekday: weekStart)
-                let range = WorkPeriod.range(containing: date, firstWeekday: weekStart)
+                let date = workCycle.date(offset: offset, relativeTo: planningToday)
+                let range = workCycle.range(containing: date)
                 Text("\(dayText(range.start)) — \(dayText(range.end.addingTimeInterval(-1)))")
                     .appFont(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -1143,7 +1493,7 @@ struct RootView: View {
     private var emptyState: some View {
         let title = title, search = search, isHistory = isHistory, isTimeSensitive = isTimeSensitive
         let selection = selection, historyInterval = historyInterval, planFilter = planFilter
-        let planTitle = selection == .thisWeek ? L("本周") : planFilterTitle(planFilter)
+        let planTitle = selection == .thisWeek ? AppWorkCycle.currentTitle(workCycle) : planFilterTitle(planFilter)
         let timeSensitiveTitle = selection == .reminders ? L("暂无待处理提醒") : L("暂无\(title)任务")
         return ContentUnavailableView {
             Label(search.isEmpty ? (isHistory ? L("当前范围暂无完成记录") : (isTimeSensitive ? timeSensitiveTitle : (planFilter == .all ? L("当前列表暂无任务") : L("\(planTitle)暂无任务")))) : L("没有匹配的任务"), systemImage: search.isEmpty ? (isHistory ? "checkmark.seal" : "tray") : "magnifyingglass")
@@ -1178,24 +1528,43 @@ struct RootView: View {
         }
     }
 
-    private var planningFilterControls: some View {
-        let tasks = planningTasks.filter { listStructure.matchingTaskIDs?.contains($0.id) ?? true }
-        let groups = TaskPlanFilter.grouped(for: tasks, relativeTo: planningToday, firstWeekday: weekStart)
-        let counts = Dictionary(uniqueKeysWithValues: groups.map { ($0.filter, $0.tasks.count) })
-        let filters: [TaskPlanFilter] = dragState.taskID == nil ? (groups.isEmpty ? [] : [.all] + groups.map(\.filter))
-            : TaskPlanFilter.options(for: planningTasks, relativeTo: planningToday, firstWeekday: weekStart)
-        return planningFilterTabs(filters, counts: counts, totalCount: tasks.count)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
+    private var detailedCycleTabs: [(filter: TaskPlanFilter, count: Int)] {
+        TaskListPolicy.detailedPlanningTabs(pending: planningTasks, completed: completedTasks, cycle: workCycle,
+                                          relativeTo: planningToday, matching: listStructure.matchingTaskIDs, selected: planFilter)
     }
 
-    private func planningFilterTabs(_ filters: [TaskPlanFilter], counts: [TaskPlanFilter: Int], totalCount: Int) -> some View {
-        TaskFlowLayout(spacing: 6, rowSpacing: 6) {
-            ForEach(filters) { filter in
-                planningFilterTab(filter, count: filter == .all ? totalCount : (counts[filter] ?? 0))
-                    .id(filter)
+    private var compactCycleTabs: [(filter: TaskPlanFilter, count: Int)] {
+        let tasks = planningTasks.filter { listStructure.matchingTaskIDs?.contains($0.id) ?? true }
+        return TaskListPolicy.planningTabs(for: tasks, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
+    }
+
+    @ViewBuilder private func planningFilterControls(isDragging: Bool) -> some View {
+        if cycleTabStyle == .detailed {
+            let tabs = detailedCycleTabs
+            let visibleTabs = isDragging && !tabs.contains(where: { $0.filter == .unscheduled }) ? tabs + [(.unscheduled, 0)] : tabs
+            CycleTabStrip(selected: planFilter, scrollReset: selection ?? .all) {
+                HStack(spacing: 6) { planningTabButtons(visibleTabs.map(\.filter), counts: Dictionary(uniqueKeysWithValues: visibleTabs)) }
+                    .padding(.vertical, 2)
             }
-        }.padding(.vertical, filters.isEmpty ? 0 : 2)
+        } else {
+            let tabs = compactCycleTabs
+            let filters = isDragging
+                ? TaskPlanFilter.options(for: planningTasks, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
+                : tabs.map(\.filter)
+            TaskFlowLayout(spacing: 6, rowSpacing: 6) {
+                planningTabButtons(filters, counts: Dictionary(uniqueKeysWithValues: tabs))
+            }
+            .padding(.vertical, filters.isEmpty ? 0 : 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func planningTabButtons(_ filters: [TaskPlanFilter], counts: [TaskPlanFilter: Int]) -> some View {
+        ForEach(filters) { filter in
+            planningFilterTab(filter, count: counts[filter] ?? 0)
+                .id(filter)
+        }
     }
 
     private func planningFilterTab(_ filter: TaskPlanFilter, count: Int) -> some View {
@@ -1205,9 +1574,7 @@ struct RootView: View {
     }
 
     private func swipePlanFilter(_ direction: TaskTabSwipeDirection) {
-        let tasks = planningTasks.filter { listStructure.matchingTaskIDs?.contains($0.id) ?? true }
-        let groups = TaskPlanFilter.grouped(for: tasks, relativeTo: planningToday, firstWeekday: weekStart)
-        let filters: [TaskPlanFilter] = groups.isEmpty ? [] : [.all] + groups.map(\.filter)
+        let filters = (cycleTabStyle == .detailed ? detailedCycleTabs : compactCycleTabs).map(\.filter)
         guard filters.count > 1 else { return }
         guard let index = filters.firstIndex(of: planFilter) else {
             selectPlanFilter(.all)
@@ -1241,24 +1608,42 @@ struct RootView: View {
     }
 
     private var displayMenu: some View {
-        Menu {
-            Picker(L("列数"), selection: Binding(get: { displaySetting.columns }, set: { setDisplaySetting(TaskDisplaySetting(columns: $0, details: displaySetting.details)) })) {
-                ForEach(TaskColumnMode.allCases) { Text($0.title).tag($0) }
+        Button { displayMenuPresented.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "rectangle.grid.2x2").appFont(.system(size: 13, weight: .medium))
+                Image(systemName: "chevron.down").appFont(.system(size: 8, weight: .semibold))
             }
-            Picker(L("任务内容"), selection: Binding(get: { displaySetting.details }, set: { setDisplaySetting(TaskDisplaySetting(columns: displaySetting.columns, details: $0)) })) {
-                ForEach(TaskDetailsMode.allCases) { Text($0.title).tag($0) }
-            }
-            Divider()
-            Button(L("使用设置中的默认显示方式")) {
-                guard finishCurrentEdits() else { return }
-                TaskDisplayPreferences().reset(for: (selection ?? .all).planFilterPreferenceKey)
-                loadDisplaySetting()
-            }
-        } label: { Image(systemName: "rectangle.grid.2x2") }
+            .frame(width: 47 * textSize.scale, height: max(29, 28 * textSize.scale))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modifier(TaskToolbarSurface(focused: displayMenuPresented))
         .id(language.localeIdentifier)
-        .disabled(dragState.taskID != nil)
         .help(L("任务显示：列数与详情模式，当前项目独立记忆"))
         .accessibilityLabel(L("任务显示方式"))
+        .popover(isPresented: $displayMenuPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker(L("列数"), selection: Binding(get: { displaySetting.columns }, set: { setDisplaySetting(TaskDisplaySetting(columns: $0, details: displaySetting.details)) })) {
+                    ForEach(TaskColumnMode.allCases) { Text($0.title).tag($0) }
+                }
+                Picker(L("任务内容"), selection: Binding(get: { displaySetting.details }, set: { setDisplaySetting(TaskDisplaySetting(columns: displaySetting.columns, details: $0)) })) {
+                    ForEach(TaskDetailsMode.allCases) { Text($0.title).tag($0) }
+                }
+                Picker(L("周期标签"), selection: $cycleTabStyle) {
+                    ForEach(CycleTabStyle.allCases) { Text($0.title).tag($0) }
+                }
+                Divider()
+                Button(L("使用设置中的默认显示方式")) {
+                    guard finishCurrentEdits() else { return }
+                    TaskDisplayPreferences().reset(for: (selection ?? .all).planFilterPreferenceKey)
+                    loadDisplaySetting()
+                }.buttonStyle(.link)
+            }
+            .pickerStyle(.radioGroup)
+            .appFont(.callout)
+            .padding(14)
+            .frame(minWidth: 180, alignment: .leading)
+        }
     }
 
     @ViewBuilder private func taskHeading(_ row: TaskListRow) -> some View {
@@ -1271,11 +1656,27 @@ struct RootView: View {
         case .week(let bucket, let count, _): weekHeading(bucket, count: count)
         case .project(let project, let count, _): projectHeading(project, count: count)
         case .completed(let count):
-            HStack(spacing: 8) {
+            let collapsible = listPageID.collapsesCompletedSection
+            let title = HStack(spacing: 8) {
+                if collapsible {
+                    Image(systemName: completedSectionExpanded ? "chevron.down" : "chevron.right")
+                        .appFont(.caption2.bold()).foregroundStyle(.secondary).accessibilityHidden(true)
+                }
                 Text(L("已完成")).appFont(.callout.weight(.semibold))
                 Text("\(count)").appFont(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Group {
+                if collapsible {
+                    Button {
+                        guard finishCurrentEdits() else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { completedSectionExpanded.toggle() }
+                    } label: { title.padding(.horizontal, 6).padding(.vertical, 4) }
+                        .buttonStyle(HoverHighlightButtonStyle(cornerRadius: 7))
+                        .accessibilityIdentifier("task.completed.disclosure")
+                } else {
+                    title.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                }
             }.padding(.top, 12).padding(.bottom, 2)
-                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         case .task: EmptyView()
         }
     }
@@ -1284,9 +1685,14 @@ struct RootView: View {
         guard items.count == 1, let id = items.first?.taskID, finishCurrentEdits(),
               let before = store.data.tasks.first(where: { $0.id == id }) else { return false }
         do {
-            let after = try TaskPlanDrop.applying(filter, to: before, relativeTo: planningToday, firstWeekday: weekStart)
+            let after = try TaskPlanDrop.applying(filter, to: before, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
             if after != before { try store.saveTask(after) }
-            let target = filter == .all ? TaskPlanFilter.all : TaskPlanFilter(task: after, relativeTo: planningToday, firstWeekday: weekStart)
+            let target: TaskPlanFilter
+            switch filter {
+            case .all: target = .all
+            case .week where cycleTabStyle == .detailed: target = filter
+            default: target = TaskPlanFilter(task: after, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
+            }
             let origin = currentContext
             let scope: SidebarItem?
             if selection == .thisWeek && target == .thisWeek { scope = .thisWeek }
@@ -1311,7 +1717,7 @@ struct RootView: View {
                 }.pickerStyle(.segmented).frame(width: 290)
                     .accessibilityLabel(L("完成记录的日期范围")).help(L("按任务的完成日期查看工作周期、自选日期或全部历史"))
                 Spacer()
-                if historyRange == .week {
+                if historyRange == .week, workCycle.alignsToWeekStart {
                     Picker(L("每周开始"), selection: $weekStart) {
                         ForEach(weekdayOptions, id: \.0) { value, label in Text(label).tag(value) }
                     }.frame(width: 190).help(L("设置每周的起始日，计划周与完成记录会同步调整"))
@@ -1339,7 +1745,42 @@ struct RootView: View {
     }
 
     private func shiftWeek(_ direction: Int) {
-        weekAnchor = Calendar.current.date(byAdding: .day, value: direction * 7, to: weekAnchor) ?? weekAnchor
+        weekAnchor = workCycle.date(offset: direction, relativeTo: weekAnchor)
+    }
+}
+
+private struct ToolbarTaskSearchField: View {
+    @Binding var text: String
+    @Binding var focused: Bool
+    @Environment(\.appTextScale) private var textScale
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let _ = locale.identifier
+        NativeTaskSearchField(text: $text, focused: $focused,
+                              placeholder: L("搜索任务"), accessibilityTitle: L("搜索任务、备注、附件"))
+            .padding(.horizontal, 9)
+            .frame(width: min(232, 178 * textScale), height: max(29, 28 * textScale))
+            .modifier(TaskToolbarSurface(focused: focused))
+    }
+}
+
+private struct TaskToolbarSurface: ViewModifier {
+    var focused = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(.primary.opacity(focused ? 0.065 : hovered ? 0.06 : 0.042), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(focused ? Color.accentColor.opacity(0.58) : .primary.opacity(hovered ? 0.12 : 0.065))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Capsule())
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: focused)
     }
 }
 
@@ -1347,11 +1788,16 @@ private struct NativeTaskSearchField: NSViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     let placeholder: String
+    let accessibilityTitle: String
     @Environment(\.appTextScale) private var textScale
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField(string: text)
         field.controlSize = .small
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
         field.sendsSearchStringImmediately = true
         field.sendsWholeSearchString = false
         field.delegate = context.coordinator
@@ -1362,7 +1808,7 @@ private struct NativeTaskSearchField: NSViewRepresentable {
         context.coordinator.parent = self
         // Unchanged native setters can restart toolbar constraint layout during menu tracking.
         if field.placeholderString != placeholder { field.placeholderString = placeholder }
-        if field.accessibilityLabel() != placeholder { field.setAccessibilityLabel(placeholder) }
+        if field.accessibilityLabel() != accessibilityTitle { field.setAccessibilityLabel(accessibilityTitle) }
         let font = NSFont.systemFont(ofSize: 12 * textScale)
         if field.font != font { field.font = font }
         if field.stringValue != text { field.stringValue = text }
@@ -1399,6 +1845,7 @@ private struct NativeTaskSearchField: NSViewRepresentable {
 private struct ThisWeekBadge: View {
     let count: Int
     @Environment(\.locale) private var locale
+    @Environment(\.workCycle) private var workCycle
 
     var body: some View {
         let _ = locale.identifier
@@ -1407,8 +1854,9 @@ private struct ThisWeekBadge: View {
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .frame(width: 22, height: 22)
                 .background(Color.primary.opacity(0.075), in: Circle())
-                .accessibilityLabel(L("本周 \(count) 项，含已超时任务"))
-                .help(L("本周安排：\(count) 项（含已超时的未完成任务）"))
+                .accessibilityLabel("\(AppWorkCycle.currentTitle(workCycle)) · \(count)")
+                .help(workCycle.isWeekly ? L("本周安排：\(count) 项（含已超时的未完成任务）")
+                                               : "\(AppWorkCycle.currentTitle(workCycle)) · \(count)")
         }
     }
 }
@@ -1436,6 +1884,13 @@ extension EnvironmentValues {
         get { self[TaskListScrollingKey.self] }
         set { self[TaskListScrollingKey.self] = newValue }
     }
+}
+
+private struct TaskDragActivity<Content: View>: View {
+    @ObservedObject private var dragState = TaskDragState.shared
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View { content(dragState.taskID != nil) }
 }
 
 private struct TaskListScrollActivity: ViewModifier {
@@ -1539,6 +1994,7 @@ private struct SidebarHoverRow<Content: View>: View {
         content
             .appFont(.system(size: 13, weight: .medium))
             .frame(minHeight: 24)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .background {
@@ -1550,11 +2006,13 @@ private struct SidebarHoverRow<Content: View>: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(dropTargeted ? dropColor : .clear, lineWidth: 1.5)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: dropTargeted))
             .onHover { hovered = $0 }
+            .padding(.horizontal, 3)
     }
 }
 
 private struct ScopeMenu: View {
     @Environment(\.locale) private var locale
+    @Environment(\.workCycle) private var workCycle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     @State private var presented = false
@@ -1570,7 +2028,7 @@ private struct ScopeMenu: View {
     let hasPendingReminders: Bool
 
     private var workbenchChoices: [(String, SidebarItem)] {
-        var items: [(String, SidebarItem)] = [(L("全部任务"), .all), (L("本周任务"), .thisWeek), (L("星标任务"), .starred), (L("即将到期"), .upcoming), (L("已逾期"), .overdue)]
+        var items: [(String, SidebarItem)] = [(L("全部任务"), .all), (AppWorkCycle.currentTasksTitle, .thisWeek), (L("星标任务"), .starred), (L("即将到期"), .upcoming), (L("已逾期"), .overdue)]
         if hasPendingReminders || selection == .reminders { items.append((L("待处理提醒"), .reminders)) }
         return items + [(L("已完成"), .completed)]
     }
@@ -1624,7 +2082,7 @@ private struct ScopeMenu: View {
         .buttonStyle(.plain).fixedSize().focusable(interactions: .edit).focusEffectDisabled()
         .focused($focused).taskAccessibilityFocused($accessibilityFocused)
         .onHover { hovered = $0 }
-        .accessibilityLabel(L("\(title)，\(weekCount > 0 ? L("本周 \(weekCount) 项，") : "")\(count > 0 ? L("\(count) 项任务，") : "")切换项目"))
+        .accessibilityLabel(L("\(title)，\(weekCount > 0 ? "\(AppWorkCycle.currentTitle(workCycle)) \(weekCount)，" : "")\(count > 0 ? L("\(count) 项任务，") : "")切换项目"))
         .help(L("点击切换项目或工作台分类"))
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             ScrollViewReader { proxy in

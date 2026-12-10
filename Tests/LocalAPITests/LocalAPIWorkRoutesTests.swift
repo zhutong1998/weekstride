@@ -237,6 +237,61 @@ final class LocalAPIWorkRoutesTests: XCTestCase {
         }
     }
 
+    func testConfiguredCycleRoutesRemainSeparateFromLegacyWeekRoutes() throws {
+        try withStore { store in
+            let suite = "WeekStride-cycle-routes-\(UUID())"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: Date())
+            func shifted(_ days: Int) -> Date { calendar.date(byAdding: .day, value: days, to: today)! }
+            let anchor = shifted(-8), nextStart = shifted(15)
+            let weekEnd = WorkPeriod.range(containing: today, firstWeekday: 5).end
+            defaults.set(23, forKey: AppWorkCycle.daysKey)
+            defaults.set(anchor.timeIntervalSince1970, forKey: AppWorkCycle.anchorKey)
+            defaults.set(5, forKey: "weekStart")
+            let whole = WorkTask(title: "Current cycle", plannedAt: anchor, planGranularity: .week)
+            let day = WorkTask(title: "Past exact day", plannedAt: anchor, planGranularity: .day)
+            let future = WorkTask(title: "After the calendar week", plannedAt: weekEnd, planGranularity: .week)
+            let next = WorkTask(title: "After the whole cycle", plannedAt: nextStart, planGranularity: .week)
+            for task in [whole, day, future, next] { try store.saveTask(task) }
+
+            let server = LocalAPIServer()
+            @MainActor func send(_ method: String, _ target: String, body: [String: Any]? = nil) throws -> LocalAPIResponse {
+                server.respond(to: try request(method, target, body: body), store: store, defaults: defaults)
+            }
+            @MainActor func ids(_ query: String) throws -> [UUID] {
+                let response = try send("GET", "/v1/tasks?\(query)")
+                XCTAssertEqual(response.status, 200)
+                return try decode([WorkTask].self, response).map(\.id)
+            }
+            let dated = ISO8601DateFormatter().string(from: shifted(18))
+            XCTAssertEqual(try ids("plan=thisWeek"), [whole.id, day.id])
+            XCTAssertEqual(try ids("plan=thisCycle"), [whole.id, day.id, future.id])
+            XCTAssertEqual(try ids("plan=nextCycle"), [next.id])
+            XCTAssertEqual(try ids("plan=cycle&cycle=\(dated)"), [next.id])
+            XCTAssertEqual(try ids("overduePlan=true"), [day.id])
+
+            let plan = "/v1/tasks/\(whole.id)/plan"
+            let original = store.data
+            XCTAssertEqual(try send("GET", "/v1/tasks?plan=week&cycle=\(dated)").status, 400)
+            XCTAssertEqual(try send("GET", "/v1/tasks?plan=cycle&week=\(dated)").status, 400)
+            XCTAssertEqual(try send("POST", plan, body: ["plan": "cycle"]).status, 400)
+            XCTAssertEqual(try send("POST", plan, body: ["plan": "nextCycle", "date": dated]).status, 400)
+            XCTAssertEqual(store.data, original)
+
+            let calendarWeek = try decode(WorkTask.self, send("POST", plan, body: ["plan": "nextWeek"]))
+            XCTAssertEqual(calendarWeek.plannedAt, shifted(7))
+            let nextCycle = try decode(WorkTask.self, send("POST", plan, body: ["plan": "nextCycle"]))
+            XCTAssertEqual(nextCycle.plannedAt, shifted(23))
+            let chosen = try decode(WorkTask.self, send("POST", plan, body: ["plan": "cycle", "date": dated]))
+            XCTAssertEqual(chosen.plannedAt, nextStart)
+            XCTAssertEqual(chosen.planGranularity, .week)
+            let current = try decode(WorkTask.self, send("POST", plan, body: ["plan": "thisCycle"]))
+            XCTAssertEqual(current.plannedAt, today)
+        }
+    }
+
     func testSubtaskCRUDReopenAndCompletionDateUseSharedLifecycle() async throws {
         try withStore { store in
             let task = WorkTask(title: "Parent", repeatRule: RepeatRule(every: 6, unit: .month))

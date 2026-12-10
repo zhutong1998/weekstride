@@ -9,14 +9,15 @@ enum TaskDateShortcut: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    func date(relativeTo reference: Date, firstWeekday: Int, calendar: Calendar = .current) -> Date {
+    func date(relativeTo reference: Date, firstWeekday: Int, calendar: Calendar = .current, cycle: WorkCycle? = nil) -> Date {
         switch self {
         case .today:
             return reference
         case .tomorrow:
             return calendar.date(byAdding: .day, value: 1, to: reference) ?? reference
         case .nextWeek:
-            let start = WorkPeriod.range(containing: reference, firstWeekday: firstWeekday, calendar: calendar).end
+            let start = (cycle?.range(containing: reference, calendar: calendar)
+                         ?? WorkPeriod.range(containing: reference, firstWeekday: firstWeekday, calendar: calendar)).end
             let time = calendar.dateComponents([.hour, .minute, .second], from: reference)
             return calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0,
                                  second: time.second ?? 0, of: start) ?? start
@@ -63,19 +64,22 @@ struct TaskDatePicker: View {
     @AppStorage("weekStart") private var weekStart = 5
     @AppStorage("appTimeFormat") private var timeFormat: AppTimeFormat = .system
     @Environment(\.locale) private var locale
+    @Environment(\.workCycle) private var workCycle
     @State private var selection: Date
     @State private var displayedMonth: Date
     let includesTime: Bool
     let title: String?
+    let usesWorkCycle: Bool
     let onConfirm: (Date) -> Void
     let onCancel: () -> Void
 
-    init(initialDate: Date, includesTime: Bool = false, title: String? = nil,
+    init(initialDate: Date, includesTime: Bool = false, title: String? = nil, usesWorkCycle: Bool = false,
          onConfirm: @escaping (Date) -> Void, onCancel: @escaping () -> Void) {
         _selection = State(initialValue: initialDate)
         _displayedMonth = State(initialValue: Calendar.current.dateInterval(of: .month, for: initialDate)?.start ?? initialDate)
         self.includesTime = includesTime
         self.title = title
+        self.usesWorkCycle = usesWorkCycle
         self.onConfirm = onConfirm
         self.onCancel = onCancel
     }
@@ -182,11 +186,12 @@ struct TaskDatePicker: View {
                 .appFont(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 .padding(.bottom, 2)
             ForEach(TaskDateShortcut.allCases) { shortcut in
+                let title = usesWorkCycle && shortcut == .nextWeek ? AppWorkCycle.nextTitle(workCycle) : localizedLabel(shortcut.rawValue)
                 Button { apply(shortcut) } label: {
-                    Text(localizedLabel(shortcut.rawValue)).frame(maxWidth: .infinity, minHeight: 18)
+                    Text(title).frame(maxWidth: .infinity, minHeight: 18)
                 }
                 .nativeActionButton().controlSize(.regular)
-                .help(L("选择\(localizedLabel(shortcut.rawValue))，点击确定后保存"))
+                .help(L("选择\(title)，点击确定后保存"))
             }
             if includesTime {
                 Divider().padding(.vertical, 6)
@@ -286,7 +291,7 @@ struct TaskDatePicker: View {
         let time = calendar.dateComponents([.hour, .minute, .second], from: selection)
         let reference = calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0,
                                       second: time.second ?? 0, of: now) ?? now
-        let date = shortcut.date(relativeTo: reference, firstWeekday: weekStart, calendar: calendar)
+        let date = shortcut.date(relativeTo: reference, firstWeekday: weekStart, calendar: calendar, cycle: usesWorkCycle ? workCycle : nil)
         selection = date
         displayedMonth = calendar.dateInterval(of: .month, for: date)?.start ?? date
     }

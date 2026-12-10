@@ -15,6 +15,85 @@ final class TaskPlanningTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent("WorkLedgerPlanningTests-\(UUID().uuidString)", isDirectory: true)
     }
 
+    func testWeekAlignedCyclesKeepCalendarDayBoundariesAcrossDaylightSaving() {
+        let calendar = calendar("America/Los_Angeles")
+        let anchor = date("2026-03-04T12:00:00-08:00")
+        let start = date("2026-03-02T00:00:00-08:00")
+        let today = date("2026-03-10T12:00:00-07:00")
+        for (days, end) in [(14, date("2026-03-16T00:00:00-07:00")), (21, date("2026-03-23T00:00:00-07:00")),
+                            (28, date("2026-03-30T00:00:00-07:00"))] {
+            let cycle = WorkCycle(firstWeekday: 2, lengthDays: days, anchor: anchor)
+            XCTAssertTrue(cycle.alignsToWeekStart)
+            let current = cycle.range(containing: today, calendar: calendar)
+            XCTAssertEqual(current, DateInterval(start: start, end: end))
+            XCTAssertEqual(current.duration, Double(days) * 86_400 - 3_600)
+            XCTAssertEqual(cycle.range(containing: end, calendar: calendar).start, end)
+            XCTAssertEqual(cycle.range(containing: start.addingTimeInterval(-1), calendar: calendar).end, start)
+        }
+        let weekly = WorkCycle(firstWeekday: 5, anchor: anchor)
+        XCTAssertEqual(weekly.range(containing: today, calendar: calendar), WorkPeriod.range(containing: today, firstWeekday: 5, calendar: calendar))
+    }
+
+    func testNaturalMonthClampsDaysAndUsesCalendarBoundariesAcrossLeapDayAndYear() {
+        let calendar = calendar("America/Los_Angeles")
+        let cycle = WorkCycle(firstWeekday: 5, anchor: date("2024-01-02T15:00:00-08:00"), isCalendarMonth: true)
+        let januaryEnd = date("2024-01-31T17:00:00-08:00")
+        let februaryStart = date("2024-02-01T00:00:00-08:00")
+        let februaryEnd = date("2024-02-29T00:00:00-08:00")
+        let marchStart = date("2024-03-01T00:00:00-08:00")
+        let aprilStart = date("2024-04-01T00:00:00-07:00")
+        XCTAssertFalse(cycle.isWeekly)
+        XCTAssertFalse(cycle.alignsToWeekStart)
+        XCTAssertEqual(cycle.date(offset: 1, relativeTo: januaryEnd, calendar: calendar), februaryEnd)
+        XCTAssertEqual(cycle.range(containing: februaryEnd, calendar: calendar), DateInterval(start: februaryStart, end: marchStart))
+        XCTAssertEqual(cycle.range(containing: marchStart, calendar: calendar), DateInterval(start: marchStart, end: aprilStart))
+        let december = date("2024-12-31T17:00:00-08:00")
+        XCTAssertEqual(cycle.range(containing: december, calendar: calendar).end, date("2025-01-01T00:00:00-08:00"))
+        XCTAssertEqual(cycle.date(offset: 1, relativeTo: december, calendar: calendar), date("2025-01-31T00:00:00-08:00"))
+
+        let planned = WorkTask(title: "February plan", plannedAt: februaryStart, planGranularity: .week)
+        let completed = WorkTask(title: "February completion of a March plan", completedAt: februaryEnd, plannedAt: marchStart)
+        let next = WorkTask(title: "March plan", plannedAt: marchStart)
+        let later = WorkTask(title: "April plan", plannedAt: aprilStart)
+        XCTAssertFalse(planned.isPlanOverdue(relativeTo: februaryEnd, firstWeekday: 5, calendar: calendar, cycle: cycle))
+        XCTAssertTrue(planned.isPlanOverdue(relativeTo: marchStart, firstWeekday: 5, calendar: calendar, cycle: cycle))
+        let groups = TaskPlanFilter.grouped(for: [planned, completed, next, later], relativeTo: februaryEnd,
+                                            firstWeekday: 5, calendar: calendar, cycle: cycle)
+        XCTAssertEqual(groups.map(\.filter), [.thisWeek, .nextWeek, .week(aprilStart)])
+        XCTAssertEqual(groups.map(\.tasks), [[planned, completed], [next], [later]])
+    }
+
+    func testCustomCyclesUseExactAnchorAndGroupByPlanOrActualCompletion() {
+        let calendar = calendar()
+        let anchor = date("2026-10-14T14:30:00+08:00"), today = date("2026-10-19T12:00:00+08:00")
+        let start = date("2026-10-14T00:00:00+08:00"), next = date("2026-10-24T00:00:00+08:00")
+        let previous = date("2026-10-04T00:00:00+08:00"), later = date("2026-11-03T00:00:00+08:00")
+        let cycle = WorkCycle(firstWeekday: 5, lengthDays: 10, anchor: anchor)
+        XCTAssertEqual(cycle.range(containing: today, calendar: calendar), DateInterval(start: start, end: next))
+        XCTAssertEqual(cycle.range(containing: start.addingTimeInterval(-1), calendar: calendar).start, previous)
+        XCTAssertEqual(TaskPlanning.weekDate(offset: 1, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle), date("2026-10-29T00:00:00+08:00"))
+
+        let planned = WorkTask(title: "Plan for the entire cycle", plannedAt: start, planGranularity: .week)
+        let day = WorkTask(title: "Plan for one day", plannedAt: start, planGranularity: .day)
+        let nextTask = WorkTask(title: "Next cycle", plannedAt: next)
+        let finished = WorkTask(title: "Finished early", completedAt: today, plannedAt: later)
+        let finishedEarlier = WorkTask(title: "Finished before this cycle", completedAt: start.addingTimeInterval(-1), plannedAt: today)
+        let future = WorkTask(title: "Later cycle", plannedAt: later)
+        XCTAssertFalse(planned.isPlanOverdue(relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle))
+        XCTAssertTrue(planned.isPlanOverdue(relativeTo: next, firstWeekday: 5, calendar: calendar, cycle: cycle))
+        XCTAssertTrue(day.isPlanOverdue(relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle))
+        let tasks = [planned, nextTask, finished, finishedEarlier, future]
+        let groups = TaskPlanFilter.grouped(for: tasks, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle)
+        XCTAssertEqual(groups.map(\.filter), [.thisWeek, .nextWeek, .week(previous), .week(later)])
+        XCTAssertEqual(groups.map(\.tasks), [[planned, finished], [nextTask], [finishedEarlier], [future]])
+        for group in groups {
+            for task in group.tasks {
+                XCTAssertEqual(TaskPlanFilter(task: task, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle), group.filter)
+                XCTAssertTrue(group.filter.includes(task, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle))
+            }
+        }
+    }
+
     func testOldJSONLoadsWithoutPlanningFieldsOrMigrationWrites() async throws {
         let directory = location()
         defer { try? FileManager.default.removeItem(at: directory) }

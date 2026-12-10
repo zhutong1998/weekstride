@@ -1,0 +1,1302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: light;
+    font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
+    --card: #fff;
+    --glass: rgba(255,255,255,.95);
+    --text: #242426;
+    --muted: #69696e;
+    --line: rgba(32,32,39,.11);
+    --hover: rgba(32,32,39,.075);
+    --blue: #007aff;
+    --teal: #008d89;
+    --orange: #ad5900;
+    --danger: #d62e35;
+  }
+  :root.dark {
+    color-scheme: dark;
+    --card: #272727;
+    --glass: rgba(45,45,47,.95);
+    --text: #eeeef0;
+    --muted: #a6a6ad;
+    --line: rgba(236,236,243,.14);
+    --hover: rgba(236,236,243,.11);
+    --blue: #46a0ff;
+    --teal: #5acbc5;
+    --orange: #ff9f3e;
+    --danger: #ff666d;
+  }
+  * { box-sizing: border-box; }
+  html { background: #fff; }
+  html.dark { background: #1e1e1e; }
+  body { margin: 0; color: var(--text); user-select: none; }
+  button, input, textarea { color: inherit; font: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: default; }
+  button:focus-visible, .field:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  #viewport, #scroller, .motion-outgoing { position: absolute; inset: 0; }
+  #viewport { overflow: hidden; }
+  #scroller { overflow: auto; overscroll-behavior: contain; }
+  .motion-outgoing { pointer-events: none; overflow: hidden; }
+  #list {
+    display: grid;
+    grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr));
+    gap: 0 12px;
+    align-items: stretch;
+    padding: 14px 24px 18px;
+  }
+  .group {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 22px;
+    margin: 5px 0 10px;
+    font-size: 1.08rem;
+    font-weight: 650;
+  }
+  .group + .group { margin-top: 0; }
+  .completed-toggle, .completed-label { display: inline-flex; align-items: center; gap: 8px; }
+  .completed-toggle { text-align: left; border-radius: 6px; padding: 3px 5px; margin-left: -5px; }
+  .completed-toggle:hover { background: var(--hover); }
+  .completed-toggle > .icon { color: var(--muted); font-size: .9rem; transition: transform .14s ease-out; }
+  .completed-toggle[aria-expanded="true"] > .icon { transform: rotate(90deg); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .group-count, .section-heading, .hint { color: var(--muted); font-size: .9rem; font-weight: 550; }
+  .group-meta { color: var(--muted); font-size: .88rem; font-weight: 400; }
+  .card {
+    position: relative;
+    min-width: 0;
+    margin-bottom: 17px;
+    padding: 10px 14px 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow-wrap: anywhere;
+    transition: border-color .12s ease-out;
+  }
+  .card.collapsed { margin-bottom: 8px; }
+  .card.narrow.collapsed { margin-bottom: 17px; }
+  .card.detail-resizing { overflow: hidden; }
+  .card.detail-resizing .footer { display: none; }
+  .detail-outgoing { position: absolute; margin: 0; pointer-events: none; }
+  .card.draft { grid-column: 1 / -1; }
+  #viewport:not(.scrolling):not(.dragging):not(.is-transitioning):not(.window-blurred) .card:hover,
+  .card:focus-within, .card.draft, .card.revealed { border-color: var(--project, var(--blue)); }
+  .card.drop-target { border-color: var(--teal); }
+  .card.drop-target::after {
+    content: attr(data-drop-label); position: absolute; z-index: 2;
+    left: 50%; top: 50%; transform: translate(-50%, -50%);
+    max-width: 90%; text-align: center;
+    padding: 7px 12px; border-radius: 999px; background: var(--glass); pointer-events: none;
+    box-shadow: 0 1px 8px var(--line);
+  }
+  .card.dragging { opacity: .5; }
+  .card-heading, .section-heading, .step, .tags, .wrap {
+    display: flex; align-items: center;
+  }
+  .card-heading { min-height: 34px; gap: 5px; }
+  .card-heading .field-title { flex: 1; min-width: 0; font-size: 1.15rem; font-weight: 660; line-height: 1.32; }
+  .title-block { flex: 1; min-width: 0; }
+  .title-block .field, .title-block .edit-field { width: 100%; }
+  .collapsed .field-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .project-name {
+    display: block; padding: 0 6px 2px; color: var(--muted); font-size: .87rem;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .icon { width: 1em; height: 1em; display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-button {
+    display: inline-grid; place-items: center; flex: none;
+    width: 24px; height: 24px; color: var(--muted); border-radius: 50%;
+    transition: background .12s ease-out, opacity .12s ease-out, color .12s ease-out;
+  }
+  .icon-button:hover, .pill:hover, .footer button:hover { background: var(--hover); }
+  .completion { width: 32px; height: 32px; font-size: 1.85rem; }
+  .completion svg { stroke-width: 1.4; }
+  .small-completion { width: 32px; height: 26px; font-size: 1.15rem; }
+  .checked { color: var(--teal); }
+  .star { font-size: 1.18rem; }
+  .star.on { color: var(--orange); }
+  .star.on svg, .tag svg { fill: currentColor; }
+  .tag svg circle { fill: var(--card); stroke: none; }
+  .tags { flex: none; flex-wrap: wrap; justify-content: end; max-width: 30%; gap: 1px; }
+  .tag { color: var(--tag, var(--teal)); width: 20px; height: 24px; font-size: 1.12rem; }
+  .handle { cursor: grab; touch-action: none; width: 20px; }
+  .handle *, .card-heading .icon-button * { pointer-events: none; }
+  .expand svg { transition: transform .12s ease-out; }
+  .expand.open svg { transform: rotate(90deg); }
+  .hover-action { opacity: 0; pointer-events: none; }
+  .hover-action:focus-visible, .card:focus-within .card-heading .hover-action,
+  #viewport:not(.scrolling):not(.dragging):not(.is-transitioning):not(.window-blurred) .card:hover .card-heading .hover-action,
+  .draft .card-heading .hover-action, .step:hover .hover-action, .date-entry:hover .hover-action {
+    opacity: 1; pointer-events: auto;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 29%;
+    padding: 4px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+    background: color-mix(in srgb, var(--blue) 10%, transparent); font-size: .85rem; font-weight: 650;
+  }
+  .pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plan-picker { display: flex; align-items: center; min-width: 0; flex: none; max-width: 28%; }
+  .plan-picker:has(.late) { max-width: 39%; }
+  .plan-picker.open { max-width: 65%; }
+  .plan-picker .pill { max-width: 100%; min-width: 0; }
+  .plan-picker.open .pill { flex: 0 1 auto; }
+  .plan-options { display: flex; align-items: center; gap: 4px; margin-left: 4px; min-width: 0; }
+  .plan-picker .plan-option { background: var(--hover); border-color: var(--line); }
+  .plan-options:not([hidden]) { animation: plan-options-in .14s ease-out both; }
+  @keyframes plan-options-in { from { opacity: 0; } to { opacity: 1; } }
+  .reduce-motion .plan-options { animation: none; }
+  .pill.late {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 25%, transparent);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+  .field { display: block; min-width: 0; text-align: left; white-space: pre-wrap; border-radius: 6px; padding: 4px 6px; }
+  .field:hover { background: var(--hover); }
+  .placeholder { color: var(--muted); }
+  .details { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; min-width: 0; line-height: 1.35; }
+  .details > .field, .details > .edit-field { width: 100%; }
+  .field-notes { background: color-mix(in srgb, var(--project, var(--teal)) 4%, transparent); padding: 6px 8px; }
+  .field-notes:hover { background: color-mix(in srgb, var(--project, var(--teal)) 9%, transparent); }
+  .edit-field { border-radius: 6px; }
+  .edit-field :is(input,textarea) {
+    display: block; width: 100%; min-width: 0; scrollbar-width: thin;
+    padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: none;
+    outline: 0; user-select: text;
+  }
+  .edit-field textarea { resize: none; }
+  .edit-field :is(input,textarea):focus { border-color: var(--blue); }
+  .hint { padding: 2px 6px 0; display: none; }
+  .edit-field:focus-within .hint { display: block; }
+  .section-heading { padding-left: 6px; gap: 4px; min-height: 22px; }
+  .section-heading .icon-button { width: 22px; height: 22px; font-size: 1.12rem; }
+  .step { gap: 5px; min-height: 27px; }
+  .draft .edit-field { position: relative; }
+  .draft .edit-field [aria-invalid="true"] { border-color: var(--danger); }
+  .draft .edit-field [aria-invalid="true"] + .hint { display: block; color: var(--danger); }
+  .step .field, .step .edit-field { flex: 1; min-width: 0; }
+  .step.done .field { color: var(--muted); }
+  .wrap { flex-wrap: wrap; gap: 1px 12px; }
+  .date-entry, .attachment {
+    display: inline-flex; align-items: center; max-width: 100%;
+    gap: 1px; min-height: 24px; border-radius: 6px; font-size: .9rem; color: var(--muted);
+  }
+  .date-entry:hover, .attachment:hover { background: var(--hover); }
+  .date-entry.late { color: var(--orange); }
+  .action-link { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 6px; text-align: left; }
+  .action-link span { min-width: 0; }
+  .attachment .action-link { color: var(--blue); }
+  .attachment-size { flex: none; color: var(--muted); font-size: .86rem; white-space: nowrap; }
+  .attachment .icon-button { margin-left: 2px; }
+  .footer {
+    position: absolute; z-index: 1; left: 50%; bottom: 0;
+    transform: translate(-50%,50%); display: flex; align-items: center; gap: 1px;
+    width: max-content; max-width: calc(100% - 6px); justify-content: center;
+    padding: 2px 4px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--glass); backdrop-filter: blur(12px);
+    visibility: hidden; opacity: 0; pointer-events: none;
+    transition: opacity .12s ease-out, visibility 0s linear .12s;
+  }
+  .card:focus-within, .card.draft, #viewport:not(.scrolling):not(.dragging):not(.is-transitioning):not(.window-blurred) .card:hover { z-index: 2; }
+  .card:focus-within .footer, .card.draft .footer, .footer:focus-within,
+  #viewport:not(.scrolling):not(.dragging):not(.is-transitioning):not(.window-blurred) .card:hover .footer {
+    visibility: visible; opacity: 1; pointer-events: auto; transition-delay: 0s;
+  }
+  .footer button { gap: 4px; padding: 4px 6px; border-radius: 999px; white-space: nowrap; display: flex; align-items: center; font-size: .89rem; }
+  .footer .delete, .step .remove:hover { color: var(--danger); }
+  .card.narrow .footer button span { display: none; }
+  .card.narrow .footer button { font-size: 1rem; }
+  .context-menu {
+    position: fixed; z-index: 5; min-width: 184px; padding: 4px;
+    border: 1px solid var(--line); border-radius: 9px; background: var(--glass); backdrop-filter: blur(16px);
+    box-shadow: 0 5px 18px rgba(0,0,0,.16);
+  }
+  .context-menu button { width: 100%; display: flex; align-items: center; gap: 7px; padding: 5px 9px; border-radius: 5px; text-align: left; }
+  .context-menu button:hover, .context-menu button:focus { outline: none; background: var(--hover); }
+  .context-menu .delete { color: var(--danger); }
+  .context-menu hr { margin: 4px 5px; border: 0; border-top: 1px solid var(--line); }
+  #empty, .empty { margin: 42px 24px; text-align: center; color: var(--muted); }
+  .empty h2 { margin: 0 0 6px; color: var(--text); font-size: 1.2rem; }
+  .empty p { margin: 0; }
+  .reduce-motion * { scroll-behavior: auto !important; transition: none !important; }
+</style>
+</head>
+<body>
+  <main id="viewport">
+    <div id="scroller">
+      <div id="list"></div>
+      <div id="empty" class="empty" hidden><h2></h2><p></p></div>
+    </div>
+  </main>
+<script>
+(() => {
+  "use strict";
+  const viewport = document.getElementById("viewport");
+  const scroll = document.getElementById("scroller");
+  const list = document.getElementById("list");
+  const empty = document.getElementById("empty");
+  const tasks = new Map();
+  const mounted = new Map();
+  const expansions = new Map();
+  let page;
+  let language;
+  let editor;
+  let localFocus;
+  let transition;
+  let detailTransition;
+  let revealToken;
+  let scrollIdle;
+  let contextMenu;
+  let projectedRows = [];
+  let completedFrom = -1;
+  let completedOpen = false;
+  let openPlan;
+  let draft;
+  let dragged;
+  const motionDuration = 180;
+
+  const words = {
+    title: ["Task title", "任务名称"], details: ["Task details", "任务明细"], notes: ["Notes", "备注"],
+    steps: ["Steps", "执行步骤"], step: ["Step name", "步骤名称"], attachments: ["Attachments", "附件"],
+    reminder: ["Reminder", "提醒日期"], due: ["Deadline", "截止日期"], recurrence: ["Repeat", "循环"],
+    completionDate: ["Completion date", "完成日期"], tags: ["Tags", "标签"], star: ["Star task", "设为星标"],
+    unstar: ["Remove star", "取消星标"], complete: ["Complete task", "完成任务"], reopen: ["Undo completion", "撤销完成"],
+    delete: ["Delete task", "删除任务"], cancel: ["Discard draft", "取消新增任务"],
+    expand: ["Show details", "展开任务详情"], collapse: ["Hide details", "收起任务详情"],
+    remove: ["Remove", "移除"], addStep: ["Add step", "添加步骤"], addAttachment: ["Add attachment", "添加附件"],
+    editAttachment: ["File options", "附件操作"], drag: ["Drag to change project or planned week", "拖动调整项目或周计划"],
+    nextStep: ["↩ Save · ⇧↩ Next step", "↩ 保存任务 · ⇧↩ 下一步骤"],
+    save: ["↩ Save", "↩ 保存任务"], newline: ["↩ Save · ⇧↩ New line", "↩ 保存任务 · ⇧↩ 换行"],
+    emptyTitle: ["A task title is required.", "名称不能为空，请继续输入。"],
+    plan: ["Change planned date", "修改计划时间"],
+    thisWeek: ["This week", "本周"], nextWeek: ["Next week", "下周"],
+    thisCycle: ["This cycle", "本周期"], nextCycle: ["Next cycle", "下周期"],
+    planDate: ["Choose date", "选择具体时间"],
+    unscheduled: ["Unscheduled", "未安排"], planOverdue: ["Overdue", "已超时"], drop: ["Drop to add attachments", "松开以添加附件"],
+    nextOccurrence: ["Next recurring task", "下一次循环任务"],
+    completedThroughAPI: ["Completed through the local API", "通过本地 API 完成"]
+  };
+  const label = key => (words[key] ?? [key, key])[language === "zh" ? 1 : 0];
+  const icons = {
+    circle: '<circle cx="12" cy="12" r="9.3"/>',
+    checked: '<circle cx="12" cy="12" r="9.3" fill="currentColor"/><path d="m7.7 12.1 2.8 2.8 5.8-6" stroke="var(--card)" stroke-width="1.7"/>',
+    star: '<path d="m12 2.8 2.9 5.8 6.4.9-4.7 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.5 6.4-.9Z"/>',
+    tag: '<path d="M2.8 4.3v6.8l9.4 9.3a2 2 0 0 0 2.8 0l5.4-5.4a2 2 0 0 0 0-2.8l-9.3-9.4H4.3a1.5 1.5 0 0 0-1.5 1.5Z"/><circle cx="7.5" cy="7.5" r="1.55"/>',
+    chevron: '<path d="m9 5 7 7-7 7"/>',
+    drag: '<path d="M5 7h14M5 12h14M5 17h14"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    remove: '<path d="m6 6 12 12M18 6 6 18"/>',
+    delete: '<path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 9v7m4-7v7"/>',
+    details: '<path d="M4 6h16M4 12h16M4 18h11"/>',
+    notes: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',
+    steps: '<path d="m3 7 2 2 4-4m-6 11 2 2 4-4M12 7h9m-9 9h9"/>',
+    attachments: '<path d="m9 15 7-7a2 2 0 0 0-3-3L6 12a4 4 0 1 0 6 6l8-8a5 5 0 0 0-7-7L5 11"/>',
+    file: '<path d="M5 3h8l5 5v13H5zM13 3v6h5"/>',
+    reminder: '<path d="M5 17h14l-2-3V9a5 5 0 1 0-10 0v5zM10 20a2.1 2.1 0 0 0 4 0"/>',
+    due: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h2m4 0h2m-8 3h2m4 0h2"/>',
+    recurrence: '<path d="M5 8h14m0 0-3-3m3 3-3 3M19 16H5m0 0 3-3m-3 3 3 3"/>',
+    more: '<path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3"/>',
+    arrow: '<path d="m14 6 6 6-6 6M4 12h16"/>',
+    check: '<path d="m5 12 5 5 9-10"/>'
+  };
+  function node(tag, className, value) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (value != null) element.textContent = value;
+    return element;
+  }
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = icons[name] ?? icons.due;
+    return svg;
+  }
+  function button(text, picture, action, className = "icon-button", textVisible = false) {
+    const control = node("button", className);
+    control.type = "button";
+    control.title = text;
+    control.setAttribute("aria-label", text);
+    if (picture) control.append(icon(picture));
+    if (textVisible) control.append(node("span", "", text));
+    if (action) control.addEventListener("click", action);
+    return control;
+  }
+  function color(value, fallback = "var(--teal)") {
+    if (!value || !/^#?[0-9a-f]{6}$/i.test(value)) return fallback;
+    return value.startsWith("#") ? value : "#" + value;
+  }
+  function send(type, taskID, options = {}) {
+    window.webkit?.messageHandlers.workspace?.postMessage({type, taskID, ...options});
+  }
+  function editorAction(task, field, event, itemID) {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (task.draft) stageDraft();
+    else if (!finishEdit(true)) return;
+    send("nativeEditor", task.id, {
+      field, itemID, bounds: {x: box.x, y: box.y, width: box.width, height: box.height}
+    });
+  }
+  function closePlan() {
+    if (!openPlan) return;
+    openPlan.querySelector(".plan-current").setAttribute("aria-expanded", "false");
+    openPlan.querySelector(".plan-options").hidden = true;
+    openPlan.classList.remove("open");
+    openPlan = null;
+  }
+  function planPicker(task) {
+    const picker = node("div", "plan-picker");
+    const title = (task.plan || label("unscheduled")) + (task.planOverdue ? " · " + label("planOverdue") : "");
+    const current = button(title, null, event => {
+      if ((!task.draft && page.columns > 1) || window.innerWidth < 640 * (page.textScale || 1)) {
+        editorAction(task, "plan", event);
+        return;
+      }
+      const selecting = openPlan !== picker;
+      closePlan();
+      if (!selecting) return;
+      options.replaceChildren();
+      for (const key of ["thisWeek", "nextWeek", "planDate", "unscheduled"]) {
+        const nonWeekly = page.weeklyCycle === false;
+        const title = label(nonWeekly && key === "thisWeek" ? "thisCycle" : nonWeekly && key === "nextWeek" ? "nextCycle" : key);
+        if (key !== "planDate" && task.plan === title && !task.planOverdue) continue;
+        const choice = button(title, null, event => {
+          if (key === "planDate") editorAction(task, "planDate", event);
+          else {
+            if (task.draft) stageDraft();
+            else if (!finishEdit(true)) return;
+            send("planPreset", task.id, {value: key});
+          }
+          closePlan();
+        }, "pill plan-option", true);
+        options.append(choice);
+      }
+      options.hidden = false;
+      openPlan = picker;
+      picker.classList.add("open");
+      current.setAttribute("aria-expanded", "true");
+    }, "pill plan-current" + (task.planOverdue ? " late" : ""), true);
+    current.setAttribute("aria-expanded", "false");
+    const options = node("div", "plan-options");
+    options.hidden = true;
+    picker.append(current, options);
+    picker.addEventListener("keydown", event => {
+      if (event.key === "Escape" && openPlan === picker) {
+        closePlan();
+        current.focus({preventScroll: true});
+      }
+    });
+    return picker;
+  }
+
+  function draftInput(card, key) {
+    return card?.querySelector(`[data-draft-field="${CSS.escape(key)}"]`);
+  }
+  function draftStepID() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  }
+  function draftField(task, key, value = "", itemID) {
+    if (draft?.taskID !== task.id) {
+      draft = {taskID: task.id, fields: new Map(), staged: new Map(), newStepID: draftStepID(), committing: false, restoring: false};
+    }
+    const session = draft;
+    const fieldID = key === "step" ? itemID || "newStep" : key;
+    const multiline = key === "details" || key === "notes";
+    const control = node(multiline ? "textarea" : "input");
+    const wrapper = node("div", "edit-field field-" + key);
+    const tip = node("div", "hint", label(key === "step" ? "nextStep" : multiline ? "newline" : "save"));
+    control.setAttribute("aria-label", label(key));
+    control.dataset.draftField = fieldID;
+    control.placeholder = label(key);
+    control.value = session.fields.get(fieldID)?.value ?? value ?? "";
+    if (!session.staged.has(fieldID)) session.staged.set(fieldID, value ?? "");
+    if (multiline) control.rows = 2;
+    wrapper.append(control, tip);
+    control.addEventListener("input", event => {
+      control.removeAttribute("aria-invalid");
+      tip.textContent = label(key === "step" ? "nextStep" : multiline ? "newline" : "save");
+      session.fields.set(fieldID, {key, itemID, value: control.value});
+      if (key === "step") {
+        send("edit", task.id, {field: itemID ? "draftStep" : "draftNewStep", value: control.value, itemID: itemID ?? session.newStepID});
+      } else if (!event.isComposing) stageDraft(false, false);
+      if (multiline) {
+        control.style.height = "auto";
+        control.style.height = Math.min(control.scrollHeight + 2, 220) + "px";
+      }
+    });
+    control.addEventListener("focus", () => {
+      if (!session.restoring) send("focus", task.id, {field: key, value: true});
+    });
+    control.addEventListener("blur", () => {
+      if (session.restoring || draft !== session) return;
+      stageDraft();
+      send("focus", task.id, {field: key, value: false});
+    });
+    control.addEventListener("keydown", event => {
+      if (event.isComposing) return;
+      if (event.metaKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        control.select();
+        return;
+      }
+      if (event.key !== "Enter" || (multiline && event.shiftKey)) return;
+      event.preventDefault();
+      if (key === "step" && event.shiftKey) addDraftStep(control.closest(".card"));
+      else commitDraft(true);
+    });
+    return wrapper;
+  }
+  function stageDraft(removeBlankSteps = false, includeSteps = true) {
+    if (!draft || draft.committing || draft.restoring) return;
+    for (const [fieldID, field] of draft.fields) {
+      const {key, itemID} = field;
+      if (key === "step" && !includeSteps) continue;
+      const value = key === "title" || key === "step" ? field.value.trim() : field.value;
+      if (draft.staged.get(fieldID) === value) continue;
+      if (key !== "step") {
+        send("edit", draft.taskID, {field: key, value});
+      } else if (!itemID) {
+        if (!value) continue;
+        send("stepAdd", draft.taskID, {itemID: draft.newStepID, value});
+        draft.newStepID = draftStepID();
+        draft.fields.delete(fieldID);
+        const emptyStep = draftInput(cardFor(draft.taskID), "newStep");
+        if (emptyStep) emptyStep.value = "";
+        continue;
+      } else if (value) send("stepEdit", draft.taskID, {itemID, value});
+      else if (removeBlankSteps) send("stepRemove", draft.taskID, {itemID});
+      else continue;
+      draft.staged.set(fieldID, value);
+    }
+  }
+  function addDraftStep(card) {
+    if (!card) return;
+    stageDraft(true);
+    draftInput(card, "newStep")?.focus({preventScroll: true});
+  }
+  function commitDraft(explicit = false) {
+    if (!draft || draft.committing) return true;
+    const card = cardFor(draft.taskID);
+    const title = draftInput(card, "title");
+    if (!title?.value.trim()) {
+      stageDraft();
+      if (explicit && title) {
+        title.setAttribute("aria-invalid", "true");
+        title.nextElementSibling.textContent = label("emptyTitle");
+        title.focus({preventScroll: true});
+      }
+      return false;
+    }
+    stageDraft(true);
+    draft.committing = true;
+    send("draftCommit", draft.taskID);
+    return true;
+  }
+
+  function showsDetails(task) {
+    return task.draft || (expansions.get(task.id) ?? page.detailsMode !== "titles");
+  }
+  function field(task, key, value, itemID) {
+    if (task.draft) return draftField(task, key, value, itemID);
+    const control = button(label(key), null, () => beginEdit(control, task, key, value, itemID), "field field-" + key);
+    control.dataset.field = key;
+    if (itemID) control.dataset.itemId = itemID;
+    control.textContent = value || label(key);
+    control.classList.toggle("placeholder", !value);
+    return control;
+  }
+  function updateHeading(heading, row) {
+    const key = JSON.stringify([row.title, row.count, row.color, row.subtitle]);
+    if (heading.dataset.signature === key) return;
+    heading.dataset.signature = key;
+    heading.replaceChildren();
+    if (row.color) {
+      const dot = node("span", "dot");
+      dot.style.background = color(row.color);
+      heading.append(dot);
+    }
+    heading.append(node("span", "", row.title));
+    if (row.count != null) heading.append(node("span", "group-count", row.count));
+    if (row.subtitle) heading.append(node("span", "group-meta", row.subtitle));
+  }
+  function completedHeading(heading, row) {
+    if (!heading) {
+      heading = node("h2", "group completed-heading");
+      const toggle = node("button", "completed-toggle");
+      toggle.type = "button";
+      toggle.append(icon("chevron"), node("span", "completed-label"));
+      toggle.addEventListener("click", () => {
+        if (completedOpen && editor && projectedRows.some((row, index) =>
+            index > completedFrom && row.taskId === editor.task.id) && !finishEdit(true)) return;
+        completedOpen = !completedOpen;
+        renderRows(false);
+        if (!completedOpen || page.reduceMotion) return;
+
+        const bottom = scroll.getBoundingClientRect().bottom;
+        for (let entry = heading.nextElementSibling; entry && entry.getBoundingClientRect().top < bottom;
+             entry = entry.nextElementSibling) {
+          entry.animate([{opacity: 0}, {opacity: 1}], {duration: 140, easing: "ease-out"});
+        }
+      });
+      heading.append(toggle);
+    }
+    const toggle = heading.firstElementChild;
+    toggle.setAttribute("aria-expanded", completedOpen);
+    updateHeading(toggle.querySelector(".completed-label"), row);
+    return heading;
+  }
+  function draftChrome(task) {
+    const {title, details, notes, ...chrome} = task;
+    return JSON.stringify(chrome);
+  }
+  function updateCard(card, task, force = false) {
+    if (!force && card.task === task) return;
+    if (!force && card.task?.draft && task.draft && draftChrome(card.task) === draftChrome(task)) {
+      card.task = task;
+      return;
+    }
+    if (editor?.card === card) {
+      card.pendingTask = task;
+      return;
+    }
+    if (detailTransition?.card === card) stopDetailAnimation();
+    const hadFooter = card.lastElementChild?.classList.contains("footer");
+    const activeField = task.draft && card.contains(document.activeElement) ? document.activeElement : null;
+    const focusState = activeField?.dataset.draftField ? {
+      key: activeField.dataset.draftField, start: activeField.selectionStart, end: activeField.selectionEnd
+    } : null;
+    if (focusState && draft) draft.restoring = true;
+    if (openPlan && card.contains(openPlan)) closePlan();
+    card.task = task;
+    card.pendingTask = null;
+    card.dataset.taskId = task.id;
+    card.dataset.dropLabel = label("drop");
+    card.style.setProperty("--project", color(task.projectColor, "var(--blue)"));
+    const expanded = showsDetails(task);
+    card.classList.toggle("draft", !!task.draft);
+    card.classList.toggle("collapsed", !expanded);
+    card.classList.toggle("narrow", page.columns > 1);
+    const heading = node("div", "card-heading");
+    const completion = button(label(task.completed ? "reopen" : "complete"), task.completed ? "checked" : "circle",
+      () => {
+        if (task.draft) stageDraft();
+        send("toggle", task.id);
+      }, "icon-button completion" + (task.completed ? " checked" : ""));
+    completion.setAttribute("aria-pressed", !!task.completed);
+    heading.append(completion);
+    const titleBlock = node("div", "title-block");
+    if (expanded) {
+      heading.append(planPicker(task));
+      titleBlock.append(field(task, "title", task.title));
+    } else {
+      const title = button(label("expand"), null, () => setExpanded(card, task, true), "field field-title");
+      title.textContent = task.title;
+      titleBlock.append(title);
+    }
+    if (task.projectName) titleBlock.append(node("span", "project-name", task.projectName));
+    heading.append(titleBlock);
+    const star = button(label(task.starred ? "unstar" : "star"), "star", () => {
+      if (task.draft) stageDraft();
+      send("star", task.id);
+    }, "icon-button star " + (task.starred ? "on" : "hover-action"));
+    star.setAttribute("aria-pressed", !!task.starred);
+    heading.append(star);
+    if (task.tags?.length) {
+      const tags = node("div", "tags");
+      for (const tag of task.tags) {
+        const control = button(tag.title, "tag", event => editorAction(task, "tags", event, tag.id), "icon-button tag");
+        control.style.setProperty("--tag", color(tag.color));
+        tags.append(control);
+      }
+      heading.append(tags);
+    }
+    if (!task.draft) {
+      const handle = button(label("drag"), "drag", null, "icon-button handle hover-action");
+      handle.tabIndex = -1;
+      const toggle = button(label(expanded ? "collapse" : "expand"), "chevron", () => setExpanded(card, task, !expanded),
+        "icon-button expand" + (expanded ? " open" : ""));
+      toggle.setAttribute("aria-expanded", expanded);
+      heading.append(handle, toggle);
+    }
+    card.replaceChildren(heading);
+    if (!expanded) return;
+    const details = node("div", "details");
+    const fullDetails = task.details || task.draft;
+    const fullNotes = task.notes || task.draft;
+    const hasSteps = task.steps?.length > 0;
+    const hasAttachments = task.attachments?.length > 0;
+    if (task.completedThroughAPI) details.append(node("div", "section-heading", label("completedThroughAPI")));
+    if (fullDetails) details.append(field(task, "details", task.details));
+    if (hasSteps || task.draft) {
+      const steps = node("section", "steps");
+      const done = task.steps?.filter(step => step.completed).length ?? 0;
+      const count = task.steps?.length ?? 0;
+      const text = language === "zh" ? `执行步骤 · 已完成 ${done}/${count}` : `Steps · ${done}/${count} complete`;
+      const header = node("div", "section-heading", text);
+      header.append(button(label("addStep"), "plus", () => {
+        if (task.draft) addDraftStep(card);
+        else addStep(card, task);
+      }));
+      steps.append(header);
+      for (const step of task.steps ?? []) {
+        const row = node("div", "step" + (step.completed ? " done" : ""));
+        const checked = !!step.completed;
+        const toggle = button(label(checked ? "reopen" : "complete") + " " + step.title,
+          checked ? "checked" : "circle", () => send("stepToggle", task.id, {itemID: step.id}),
+          "icon-button small-completion" + (checked ? " checked" : ""));
+        toggle.setAttribute("aria-pressed", checked);
+        row.append(toggle, field(task, "step", step.title, step.id),
+          button(label("remove"), "remove", () => removeStep(task, step), "icon-button remove hover-action"));
+        steps.append(row);
+      }
+      if (task.draft) {
+        const row = node("div", "step");
+        const unchecked = button(label("complete"), "circle", null, "icon-button small-completion");
+        unchecked.disabled = true;
+        row.append(unchecked, draftField(task, "step", ""));
+        steps.append(row);
+      }
+      details.append(steps);
+    }
+    if (fullNotes) details.append(field(task, "notes", task.notes));
+    if (hasAttachments || task.draft) {
+      const attachments = node("section", "attachments");
+      const header = node("div", "section-heading", label("attachments") + (hasAttachments ? " · " + task.attachments.length : ""));
+      header.append(button(label("addAttachment"), "plus", event => editorAction(task, "attachments", event)));
+      attachments.append(header);
+      const wrap = node("div", "wrap");
+      for (const attachment of task.attachments ?? []) {
+        const row = node("div", "attachment");
+        row.append(button(attachment.title, "file", () => send("attachment", task.id, {itemID: attachment.id}), "action-link", true));
+        if (attachment.size) row.append(node("span", "attachment-size", attachment.size));
+        row.append(button(label("editAttachment"), "more", event => editorAction(task, "attachments", event, attachment.id)));
+        wrap.append(row);
+      }
+      attachments.append(wrap);
+      details.append(attachments);
+    }
+    if (task.nextTaskID) {
+      details.append(button(task.nextTaskTitle || label("nextOccurrence"), "arrow", () =>
+        send("navigate", task.id, {itemID: task.nextTaskID}), "action-link", true));
+    }
+    if (task.dates?.length) {
+      const dates = node("div", "wrap");
+      for (const date of task.dates) {
+        const row = node("div", "date-entry" + (date.overdue ? " late" : ""));
+        const picture = date.field === "completionDate" ? "check" : date.field;
+        row.append(button(date.title, picture, event => editorAction(task, date.field, event), "action-link", true));
+        if (date.field !== "completionDate") {
+          row.append(button(label("remove") + " " + label(date.field), "remove", () =>
+            send("dateRemove", task.id, {field: date.field}), "icon-button remove hover-action"));
+        }
+        dates.append(row);
+      }
+      details.append(dates);
+    }
+    if (details.childElementCount) card.append(details);
+    if (hadFooter || task.draft || card.matches(":hover, :focus-within")) mountFooter(card);
+    if (focusState) {
+      const replacement = draftInput(card, focusState.key);
+      replacement?.focus({preventScroll: true});
+      replacement?.setSelectionRange(focusState.start, focusState.end);
+      if (draft) draft.restoring = false;
+    }
+  }
+
+  function mountFooter(card) {
+    const task = card.task;
+    if (!task || !showsDetails(task) || card.lastElementChild?.classList.contains("footer")) return;
+    const footer = node("div", "footer");
+    const add = (key, picture, callback, className = "") => footer.append(button(label(key), picture, callback, className, true));
+    add("tags", "tag", event => editorAction(task, "tags", event));
+    if (!task.details && !task.draft) add("details", "details", () => insertEditor(card, task, "details"));
+    if (!task.notes && !task.draft) add("notes", "notes", () => insertEditor(card, task, "notes"));
+    if (!task.steps?.length && !task.draft) add("steps", "steps", () => addStep(card, task));
+    if (!task.attachments?.length && !task.draft) add("attachments", "attachments", event => editorAction(task, "attachments", event));
+    for (const key of ["reminder", "due", "recurrence"]) {
+      if (!task.dates?.some(date => date.field === key)) add(key, key, event => editorAction(task, key, event));
+    }
+    add(task.draft ? "cancel" : "delete", "delete", () => send("delete", task.id), "delete");
+    footer.lastElementChild.querySelector("span").hidden = true;
+    card.append(footer);
+  }
+
+  function stopDetailAnimation() {
+    if (!detailTransition) return;
+    const {card, outgoing, animations, cleanup} = detailTransition;
+    detailTransition = null;
+    clearTimeout(cleanup);
+    animations.forEach(animation => animation.cancel());
+    outgoing?.remove();
+    card.classList.remove("detail-resizing");
+  }
+  function setExpanded(card, task, expanded, animate = true) {
+    if (editor?.card === card && !finishEdit(true)) return;
+    animate = animate && !page.reduceMotion && !transition;
+    if (detailTransition?.card !== card || !animate) stopDetailAnimation();
+    const focusSelector = document.activeElement?.closest(".card") === card
+      && (document.activeElement.matches(".expand") ? ".expand" : document.activeElement.matches(".field-title") ? ".field-title" : null);
+    let before, oldMargin, outgoing, outgoingOpacity;
+    if (animate) {
+      before = card.getBoundingClientRect();
+      oldMargin = getComputedStyle(card).marginBottom;
+      const section = !expanded && card.querySelector(".details:not(.detail-outgoing)");
+      if (section) {
+        const bounds = section.getBoundingClientRect();
+        outgoing = section.cloneNode(true);
+        outgoing.classList.add("detail-outgoing");
+        outgoing.inert = true;
+        outgoing.setAttribute("aria-hidden", "true");
+        Object.assign(outgoing.style, {
+          top: `${bounds.top - before.top - card.clientTop}px`,
+          left: `${bounds.left - before.left - card.clientLeft}px`, width: `${bounds.width}px`
+        });
+        outgoingOpacity = getComputedStyle(section).opacity;
+      }
+    }
+    stopDetailAnimation();
+    expansions.set(task.id, expanded);
+    updateCard(card, card.task, true);
+    if (focusSelector) card.querySelector(focusSelector)?.focus({preventScroll: true});
+    if (!animate) return;
+
+    const newHeight = card.getBoundingClientRect().height;
+    const newMargin = getComputedStyle(card).marginBottom;
+    const content = expanded ? card.querySelector(".details") : outgoing;
+    const sizeChanged = Math.abs(newHeight - before.height) > .5 || newMargin !== oldMargin;
+    if (!sizeChanged && !content) return;
+
+    card.classList.add("detail-resizing");
+    if (outgoing) card.append(outgoing);
+    const timing = {duration: 160, easing: "cubic-bezier(.25,.1,.25,1)", fill: "both"};
+    const animations = [];
+    if (sizeChanged) {
+      animations.push(card.animate([
+        {height: before.height + "px", marginBottom: oldMargin},
+        {height: newHeight + "px", marginBottom: newMargin}
+      ], timing));
+    }
+    if (content) {
+      animations.push(content.animate(expanded
+        ? [{opacity: 0, transform: "translateY(-3px)"}, {opacity: 1, transform: "none"}]
+        : [{opacity: outgoingOpacity}, {opacity: 0}],
+      timing));
+    }
+    const finish = () => { if (detailTransition === current) stopDetailAnimation(); };
+    const current = detailTransition = {card, outgoing, animations, cleanup: setTimeout(finish, 200)};
+    Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
+  }
+  function detailsSection(card) {
+    let section = card.querySelector(".details");
+    if (!section) {
+      section = node("div", "details");
+      card.insertBefore(section, card.querySelector(".footer"));
+    }
+    return section;
+  }
+  function insertEditor(card, task, key) {
+    const section = detailsSection(card);
+    const placeholder = field(task, key, "");
+    const below = key === "details" ? section.firstChild : section.querySelector(".attachments, .wrap");
+    section.insertBefore(placeholder, below);
+    beginEdit(placeholder, task, key, "");
+  }
+  function addStep(card, task) {
+    if (editor && !finishEdit(true)) return;
+    const details = detailsSection(card);
+    const step = node("div", "step");
+    const checked = button(label("complete"), "circle", null, "icon-button small-completion");
+    checked.disabled = true;
+    const placeholder = field(task, "step", "");
+    step.append(checked, placeholder);
+    const steps = details.querySelector(".steps");
+    if (steps) steps.append(step);
+    else details.insertBefore(step, details.querySelector(".field-notes, .attachments, .wrap"));
+    beginEdit(placeholder, task, "step", "");
+  }
+  function removeStep(task, step) {
+    if (task.draft) {
+      draft?.fields.delete(step.id);
+      draft?.staged.delete(step.id);
+    }
+    if (editor?.task.id === task.id && editor.itemID === step.id) finishEdit(false);
+    send("stepRemove", task.id, {itemID: step.id});
+  }
+  function beginEdit(control, task, key, baseline = "", itemID) {
+    if (editor?.control === control) return;
+    const card = control.closest(".card");
+    if (!card || (editor && !finishEdit(true))) return;
+    if (!card.contains(control)) {
+      const replacement = Array.from(card.querySelectorAll(".field")).find(field =>
+        field.dataset.field === key && field.dataset.itemId === itemID);
+      if (replacement) replacement.click();
+      else if (key === "details" || key === "notes") insertEditor(card, card.task, key);
+      return;
+    }
+    const multiline = key === "details" || key === "notes";
+    const box = node("div", "edit-field field-" + key);
+    const input = node(multiline ? "textarea" : "input");
+    input.value = baseline ?? "";
+    input.placeholder = label(key);
+    input.setAttribute("aria-label", label(key));
+    const tip = node("div", "hint", label(key === "step" ? "nextStep" : multiline ? "newline" : "save"));
+    box.append(input, tip);
+    control.replaceWith(box);
+    editor = {control, task, key, initialValue: input.value, sentValue: input.value, itemID, card, input, tip};
+    const current = editor;
+
+    function sizeInput() {
+      if (!multiline) return;
+      input.style.height = "0";
+      input.style.height = Math.min(input.scrollHeight + 2, 220) + "px";
+    }
+    function focusChanged(active) {
+      if (localFocus === active) return;
+      localFocus = active;
+      send("focus", task.id, {field: key, value: active});
+    }
+    input.addEventListener("input", () => {
+      sizeInput();
+      reportEditState(current);
+      clearTimeout(current.pendingSave);
+      current.pendingSave = setTimeout(() => {
+        if (editor === current) persistEdit(current);
+      }, 250);
+    });
+    input.addEventListener("focus", () => {
+      viewport.classList.remove("scrolling");
+      focusChanged(true);
+    });
+    input.addEventListener("blur", event => {
+      if (editor?.input !== input) return;
+      focusChanged(false);
+      persistEdit(current);
+      const nextCard = event.relatedTarget?.closest?.(".card");
+      if (task.draft && key === "title" && nextCard !== card && input.value.trim()) finishEdit(true);
+      if (key === "step" && !itemID && !input.value.trim() && nextCard !== card) {
+        setTimeout(() => {
+          if (editor === current && document.activeElement !== input) finishEdit(false);
+        }, 0);
+      }
+    });
+    input.addEventListener("keydown", event => {
+      if (event.isComposing) return;
+      if (event.metaKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        input.select();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finishEdit(false);
+      } else if (event.key === "Enter" && !(event.shiftKey && multiline)) {
+        event.preventDefault();
+        if (event.shiftKey && key === "step") {
+          if (finishEdit(true)) addStep(card, card.task);
+        } else finishEdit(true);
+      }
+    });
+    sizeInput();
+    input.focus({preventScroll: true});
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+  function editedValue(current) {
+    return current.key === "title" || current.key === "step" ? current.input.value.trim() : current.input.value;
+  }
+  function reportEditState(current, status) {
+    const value = editedValue(current);
+    const state = status ?? (current.key === "title" && !value ? "invalid" : value === current.sentValue ? "clean" : "dirty");
+    if (current.editState === state) return;
+    current.editState = state;
+    send("editState", current.task.id, {field: current.key, value: state, dirty: state !== "clean"});
+  }
+  function persistEdit(current) {
+    clearTimeout(current.pendingSave);
+    const {task, key, itemID, sentValue} = current;
+    const value = editedValue(current);
+    if (task.draft || value === sentValue || (key === "title" && !value) || (key === "step" && (!itemID || !value))) return;
+    if (key === "step") send("stepEdit", task.id, {itemID, value});
+    else send("edit", task.id, {field: key, value});
+    current.sentValue = value;
+    reportEditState(current, "clean");
+  }
+  function finishEdit(save) {
+    if (!editor) return true;
+    const current = editor;
+    const {card, task, key, input, itemID, initialValue, sentValue, tip} = current;
+    const value = save ? editedValue(current) : sentValue;
+    if (save && key === "title" && !value && !task.draft) {
+      tip.textContent = label("emptyTitle");
+      tip.style.color = "var(--danger)";
+      reportEditState(current, "invalid");
+      input.focus({preventScroll: true});
+      return false;
+    }
+    editor = null;
+    clearTimeout(current.pendingSave);
+    if (localFocus) {
+      localFocus = false;
+      send("focus", task.id, {field: key, value: false});
+    }
+    let next = card.pendingTask ?? tasks.get(task.id) ?? task;
+    if (save && key === "step") {
+      if (itemID && !value) {
+        send("stepRemove", task.id, {itemID});
+        next = {...next, steps: next.steps.filter(step => step.id !== itemID)};
+      } else if (itemID && value !== sentValue) {
+        send("stepEdit", task.id, {itemID, value});
+      } else if (!itemID && value) send("stepAdd", task.id, {value});
+    } else if (save && (value !== sentValue || (task.draft && key === "title" && value))) {
+      send("edit", task.id, {field: key, value});
+    }
+    reportEditState(current, "clean");
+    if (value !== initialValue || sentValue !== initialValue) {
+      if (key === "step" && itemID && value) {
+        next = {...next, steps: next.steps.map(step => step.id === itemID ? {...step, title: value} : step)};
+      } else if (key !== "step") next = {...next, [key]: value};
+    }
+    tasks.set(task.id, next);
+    updateCard(card, next, true);
+    return true;
+  }
+  function focus(taskID, key = "title") {
+    const card = list.querySelector(`.card[data-task-id="${CSS.escape(taskID)}"]`);
+    if (!card) return false;
+    if (card.task.draft) {
+      const field = draftInput(card, key);
+      if (!field) return false;
+      field.focus({preventScroll: true});
+      field.setSelectionRange(field.value.length, field.value.length);
+      return true;
+    }
+    if (!showsDetails(card.task)) setExpanded(card, card.task, true, false);
+    const control = card.querySelector(`.field[data-field="${CSS.escape(key)}"]`);
+    if (control) control.click();
+    else if (key === "details" || key === "notes") insertEditor(card, card.task, key);
+    return editor?.card === card && editor.key === key;
+  }
+  function apply(snapshot) {
+    const next = snapshot.page;
+    const pageChanged = page && page.key !== next.key;
+    if (pageChanged) {
+      closeContextMenu();
+      closePlan();
+      stageDraft();
+      completedOpen = false;
+    }
+    const layoutChanged = !page || page.detailsMode !== next.detailsMode || page.columns !== next.columns;
+    const translated = !page || page.language !== next.language;
+    const cycleChanged = page && page.weeklyCycle !== next.weeklyCycle;
+    if (cycleChanged) closePlan();
+    if (pageChanged || layoutChanged || translated || page?.textScale !== next.textScale || next.reduceMotion) stopDetailAnimation();
+    if (editor && (pageChanged || !snapshot.rows.some(row => row.taskId === editor.task.id))) {
+      if (!finishEdit(true)) finishEdit(false);
+    }
+    if (pageChanged || page?.effect !== next.effect || next.reduceMotion) stopTransition();
+    const outgoing = pageChanged && next.effect && next.effect !== "none" && !next.reduceMotion
+      ? snapshotVisibleRows() : null;
+    if (page?.detailsMode !== next.detailsMode) expansions.clear();
+    page = next;
+    language = next.language?.startsWith("zh") ? "zh" : "en";
+    document.documentElement.lang = language;
+    document.documentElement.classList.toggle("dark", !!next.dark);
+    document.documentElement.classList.toggle("reduce-motion", !!next.reduceMotion);
+    const textScale = Number(next.textScale) || 1;
+    document.documentElement.style.fontSize = 13 * textScale + "px";
+    list.style.setProperty("--columns", Math.max(1, Number(next.columns) || 1));
+    for (const task of snapshot.tasks) tasks.set(task.id, task);
+    for (const id of snapshot.removedTaskIDs ?? []) {
+      tasks.delete(id);
+      expansions.delete(id);
+    }
+
+    const reveal = snapshot.reveal;
+    projectedRows = snapshot.rows;
+    completedFrom = projectedRows.findIndex(row => row.kind === "completedHeading");
+    if (completedFrom < 0) completedOpen = false;
+    else if (reveal && reveal.token !== revealToken && projectedRows.some((row, index) =>
+        index > completedFrom && row.taskId === reveal.taskID)) completedOpen = true;
+    const taskCount = renderRows(layoutChanged || translated);
+    if (draft && !cardFor(draft.taskID)?.task?.draft) draft = null;
+    empty.hidden = list.childElementCount !== 0;
+    empty.children[0].textContent = snapshot.empty?.title ?? "";
+    empty.children[1].textContent = snapshot.empty?.detail ?? "";
+    if (pageChanged) scroll.scrollTop = 0;
+    if (reveal && reveal.token !== revealToken) {
+      revealToken = reveal.token;
+      requestAnimationFrame(() => revealTask(reveal));
+    }
+    if (outgoing?.childElementCount || (outgoing && list.childElementCount)) {
+      startTransition(outgoing, next.axis === "Y" ? "Y" : "X", next.direction < 0 ? -1 : 1, next.effect);
+    }
+    return taskCount;
+  }
+  function renderRows(force) {
+    const rows = completedFrom >= 0 && !completedOpen ? projectedRows.slice(0, completedFrom + 1) : projectedRows;
+    const remaining = new Set(rows.map(row => row.id));
+    for (const [id, element] of mounted) {
+      if (!remaining.has(id)) {
+        if (detailTransition?.card === element) stopDetailAnimation();
+        element.remove();
+        mounted.delete(id);
+      }
+    }
+    let position = list.firstChild;
+    let taskCount = 0;
+    for (const row of rows) {
+      let element = mounted.get(row.id);
+      if (element && element.dataset.rowKind !== row.kind) {
+        if (element === position) position = position.nextSibling;
+        element.remove();
+        mounted.delete(row.id);
+        element = null;
+      }
+      if (row.kind === "completedHeading") {
+        element = completedHeading(element, row);
+      } else if (row.kind === "heading") {
+        if (!element) element = node("h2", "group");
+        updateHeading(element, row);
+      } else {
+        const task = tasks.get(row.taskId);
+        if (!task) continue;
+        taskCount++;
+        if (!element) element = node("article", "card");
+        updateCard(element, task, force);
+      }
+      if (!mounted.has(row.id)) {
+        element.dataset.rowKind = row.kind;
+        mounted.set(row.id, element);
+      }
+      if (element === position) position = position.nextSibling;
+      else list.insertBefore(element, position);
+    }
+    return taskCount;
+  }
+  function revealTask(reveal) {
+    if (reveal.token !== revealToken) return;
+    const card = cardFor(reveal.taskID);
+    if (!card) return;
+    card.scrollIntoView({behavior: reveal.animated && !page.reduceMotion ? "smooth" : "instant", block: reveal.draft ? "start" : "nearest"});
+    card.classList.add("revealed");
+    if (reveal.draft && !card.contains(document.activeElement)) focus(reveal.taskID);
+    setTimeout(() => card.classList.remove("revealed"), 600);
+  }
+  function snapshotVisibleRows() {
+    const outgoing = node("div", "motion-outgoing");
+    outgoing.setAttribute("aria-hidden", "true");
+    outgoing.inert = true;
+    const bounds = scroll.getBoundingClientRect();
+    const visibleRows = list.children;
+    let first = 0;
+    let end = visibleRows.length;
+    while (first < end) {
+      const middle = (first + end) >> 1;
+      if (visibleRows[middle].getBoundingClientRect().bottom <= bounds.top) first = middle + 1;
+      else end = middle;
+    }
+    for (let index = first; index < visibleRows.length; index++) {
+      const row = visibleRows[index];
+      const rect = row.getBoundingClientRect();
+      if (rect.top >= bounds.bottom) break;
+      copy(row, rect);
+    }
+    if (!empty.hidden) copy(empty, empty.getBoundingClientRect());
+    return outgoing;
+
+    function copy(source, rect) {
+      const clone = source.cloneNode(true);
+      clone.removeAttribute("id");
+      clone.removeAttribute("data-task-id");
+      Object.assign(clone.style, {
+        position: "absolute", left: `${rect.left - bounds.left}px`, top: `${rect.top - bounds.top}px`,
+        width: `${rect.width}px`, height: `${rect.height}px`, margin: "0"
+      });
+      outgoing.append(clone);
+    }
+  }
+  function stopTransition() {
+    if (!transition) return;
+    const {outgoing, animations, cleanup} = transition;
+    transition = null;
+    clearTimeout(cleanup);
+    outgoing.remove();
+    animations.forEach(animation => animation.cancel());
+    viewport.classList.remove("is-transitioning");
+  }
+  function startTransition(outgoing, axis, direction, effect) {
+    const unit = effect === "slide" ? "%" : "px";
+    const distance = effect === "slide" ? 100 : axis === "X" ? 64 : 40;
+    const shift = sign => effect === "scaleFade" ? "scale(.92)" : `translate${axis}(${sign * distance * direction}${unit})`;
+    const resting = {transform: "none", opacity: 1};
+    const fading = effect === "slide" ? 1 : 0;
+    const options = {duration: motionDuration, easing: "ease-in-out", fill: "both"};
+    viewport.append(outgoing);
+    viewport.classList.add("is-transitioning");
+    const animations = [
+      outgoing.animate([resting, {transform: shift(-1), opacity: fading}], options),
+      scroll.animate([{transform: shift(1), opacity: fading}, resting], options)
+    ];
+    const finish = () => { if (transition === current) stopTransition(); };
+    const current = transition = {outgoing, animations, cleanup: setTimeout(finish, motionDuration + 40)};
+    Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
+  }
+  function rows() {
+    return Array.from(list.querySelectorAll(".card"), card => card.dataset.taskId);
+  }
+  function cardFor(taskID) {
+    return list.querySelector(`.card[data-task-id="${CSS.escape(taskID)}"]`);
+  }
+  async function motionQA() {
+    const results = {};
+    for (const [axis, effect] of [["X", "slide"], ["Y", "slide"], ["X", "slideFade"], ["Y", "scaleFade"]]) {
+      stopTransition();
+      startTransition(snapshotVisibleRows(), axis, 1, effect);
+      const {outgoing, animations} = transition;
+      animations.forEach(animation => {
+        animation.pause();
+        animation.currentTime = motionDuration / 2;
+      });
+      const style = getComputedStyle(scroll);
+      const incoming = new DOMMatrixReadOnly(style.transform);
+      const old = new DOMMatrixReadOnly(getComputedStyle(outgoing).transform);
+      const moved = effect === "scaleFade" ? incoming.a > .92 && incoming.a < 1 && old.a < 1
+        : axis === "X" ? incoming.m41 > 0 && old.m41 < 0 : incoming.m42 > 0 && old.m42 < 0;
+      const opacity = Number(style.opacity);
+      results[axis + effect] = moved && (effect === "slide" ? opacity === 1 : opacity > 0 && opacity < 1)
+        && animations.every(animation => animation.effect.getTiming().duration === motionDuration);
+    }
+    stopTransition();
+    return {passed: Object.values(results).every(Boolean), results, duration: motionDuration};
+  }
+  scroll.addEventListener("scroll", () => {
+    viewport.classList.add("scrolling");
+    clearTimeout(scrollIdle);
+    scrollIdle = setTimeout(() => viewport.classList.remove("scrolling"), 115);
+  }, {passive: true});
+  function maybeShowFooter(event) {
+    const card = event.target.closest(".card");
+    if (card && (event.type === "focusin" || !viewport.matches(".scrolling, .dragging, .is-transitioning"))) mountFooter(card);
+  }
+  list.addEventListener("pointerover", maybeShowFooter);
+  list.addEventListener("focusin", maybeShowFooter);
+  function closeContextMenu() {
+    contextMenu?.remove();
+    contextMenu = null;
+  }
+  list.addEventListener("contextmenu", event => {
+    const card = event.target.closest(".card");
+    if (!card || event.target.matches("input,textarea")) return;
+    event.preventDefault();
+    if (!finishEdit(true)) return;
+    closeContextMenu();
+    const task = card.task;
+    const menu = contextMenu = node("div", "context-menu");
+    menu.setAttribute("role", "menu");
+    function add(key, picture, action, style = "") {
+      const choice = button(label(key), picture, event => {
+        action(event);
+        closeContextMenu();
+      }, style, true);
+      choice.setAttribute("role", "menuitem");
+      menu.append(choice);
+    }
+    add(task.starred ? "unstar" : "star", "star", () => send("star", task.id));
+    add("tags", "tag", event => editorAction(task, "tags", event));
+    menu.append(node("hr"));
+    for (const field of ["plan", "attachments", "reminder", "due", "recurrence"]) {
+      add(field, field === "plan" ? "due" : field, event => editorAction(task, field, event));
+    }
+    if (task.completed) add("reopen", "circle", () => send("toggle", task.id));
+    menu.append(node("hr"));
+    add(task.draft ? "cancel" : "delete", "delete", () => send("delete", task.id), "delete");
+    document.body.append(menu);
+    const bounds = menu.getBoundingClientRect();
+    menu.style.left = Math.max(0, Math.min(event.clientX, window.innerWidth - bounds.width - 4)) + "px";
+    menu.style.top = Math.max(0, Math.min(event.clientY, window.innerHeight - bounds.height - 4)) + "px";
+    menu.querySelector("button").focus({preventScroll: true});
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        closeContextMenu();
+        card.querySelector(".completion")?.focus({preventScroll: true});
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const items = [...menu.querySelectorAll("button")];
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      items[(items.indexOf(document.activeElement) + direction + items.length) % items.length].focus();
+    });
+  });
+  document.addEventListener("pointerdown", event => {
+    if (contextMenu && !contextMenu.contains(event.target)) closeContextMenu();
+    if (openPlan && !openPlan.contains(event.target)) closePlan();
+  });
+  viewport.addEventListener("pointerdown", event => {
+    viewport.classList.remove("window-blurred");
+    if (event.button !== 0) return;
+    const card = event.target.closest(".card");
+    if (draft && card?.dataset.taskId !== draft.taskID) commitDraft();
+    if (editor && !card && document.activeElement === editor.input) editor.input.blur();
+    if (!event.target.closest(".handle") || !card) return;
+    event.preventDefault();
+    if (!finishEdit(true)) return;
+    const bounds = card.getBoundingClientRect();
+    send("drag", card.dataset.taskId, {
+      bounds: {x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height}
+    });
+  });
+  window.addEventListener("pointermove", () => viewport.classList.remove("window-blurred"));
+  window.addEventListener("blur", () => {
+    closeContextMenu();
+    closePlan();
+    stageDraft();
+    viewport.classList.add("window-blurred");
+    document.activeElement?.blur();
+  });
+  window.addEventListener("focus", () => viewport.classList.remove("window-blurred"));
+  function setDragging(taskID) {
+    if (dragged) dragged.classList.remove("dragging");
+    dragged = taskID ? cardFor(taskID) : null;
+    if (dragged) dragged.classList.add("dragging");
+    viewport.classList.toggle("dragging", !!taskID);
+  }
+  let fileTarget;
+  function fileHover(x, y) {
+    const target = x == null || y == null ? null : document.elementFromPoint(x, y)?.closest(".card");
+    if (target !== fileTarget) {
+      fileTarget?.classList.remove("drop-target");
+      fileTarget = target;
+      fileTarget?.classList.add("drop-target");
+    }
+    return target?.dataset.taskId ?? null;
+  }
+  window.workspace = {
+    apply, rows, focus, setDragging, fileHover, motionQA,
+    flush() {
+      if (!finishEdit(true)) return false;
+      if (draft) commitDraft();
+      return true;
+    },
+    draftRejected(taskID) { if (draft?.taskID === taskID) draft.committing = false; },
+    selectAll() {
+      const input = editor?.input ?? (document.activeElement?.dataset.draftField && document.activeElement);
+      if (!input) return false;
+      input.select();
+      return true;
+    },
+    scrollBy(delta) { scroll.scrollTop += delta; return scroll.scrollTop; }
+  };
+})();
+</script>
+</body>
+</html>

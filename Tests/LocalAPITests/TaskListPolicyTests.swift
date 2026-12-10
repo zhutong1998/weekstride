@@ -18,6 +18,32 @@ final class TaskListPolicyTests: XCTestCase {
                                     search: search, relativeTo: today, firstWeekday: 5, calendar: calendar)
     }
 
+    func testPendingCountsUseTheSameMembershipAsEachScope() {
+        let project = Project(name: "Current"), archived = Project(name: "Archived", isArchived: true)
+        let tag = UUID()
+        let start = calendar.startOfDay(for: today)
+        let data = LedgerData(projects: [project, archived], tasks: [
+            WorkTask(projectID: project.id, title: "Due reminder", dueAt: start, reminderAt: today, plannedAt: start,
+                     tagIDs: [tag, tag], isStarred: true),
+            WorkTask(projectID: archived.id, title: "Archived", dueAt: start, reminderAt: start, plannedAt: start,
+                     tagIDs: [tag], isStarred: true),
+            WorkTask(title: "Overdue", dueAt: start.addingTimeInterval(-1), reminderAt: today.addingTimeInterval(1)),
+            WorkTask(title: "Completed", completedAt: today, plannedAt: start, tagIDs: [tag], isStarred: true),
+            WorkTask(title: "Unscheduled", tagIDs: [tag])
+        ])
+        let counts = TaskListPolicy.pendingCounts(data: data, relativeTo: start, reminderReference: today,
+                                                  firstWeekday: 5, calendar: calendar)
+        let thisWeek = TaskPlanFilter.thisWeek.predicate(relativeTo: start, firstWeekday: 5, calendar: calendar)
+        let scopes: [SidebarItem] = [.all, .thisWeek, .starred, .upcoming, .overdue, .reminders,
+                                    .project(project.id), .project(archived.id), .tag(tag), .tag(UUID())]
+        for scope in scopes {
+            let tasks = TaskListPolicy.tasks(in: scope, data: data, relativeTo: scope == .reminders ? today : start,
+                                             firstWeekday: 5, calendar: calendar)
+            XCTAssertEqual(counts[scope, default: .init()], .init(total: tasks.count, thisWeek: tasks.filter(thisWeek).count),
+                           "Counts for \(scope) must match its task list")
+        }
+    }
+
     func testUpcomingAndOverdueIncludeEveryMatchingPlanWithoutCompletedOrArchivedTasks() {
         let archived = Project(name: "已归档", isArchived: true)
         let plannedDates: [Date?] = [nil, date("2026-10-20T00:00:00+08:00"), date("2026-10-23T00:00:00+08:00"), date("2026-11-05T00:00:00+08:00")]
@@ -157,6 +183,81 @@ final class TaskListPolicyTests: XCTestCase {
         let custom = LedgerData(tasks: [sunday])
         XCTAssertEqual(TaskListPolicy.completedTasks(in: .thisWeek, data: custom, relativeTo: today, firstWeekday: 5, calendar: calendar).map(\.id), [sunday.id])
         XCTAssertTrue(TaskListPolicy.completedTasks(in: .thisWeek, data: custom, relativeTo: today, firstWeekday: 2, calendar: calendar).isEmpty)
+    }
+
+    func testThisWeekTabStaysReachableWhenLastPendingTaskCompletes() {
+        let project = Project(name: "Release")
+        let pending = WorkTask(projectID: project.id, title: "Deploy", plannedAt: today)
+        let nextWeek = WorkTask(projectID: project.id, title: "Review", plannedAt: date("2026-10-26T12:00:00+08:00"))
+        let scope = SidebarItem.project(project.id)
+        func tabs(_ tasks: [WorkTask]) -> [(filter: TaskPlanFilter, count: Int)] {
+            let data = LedgerData(projects: [project], tasks: tasks)
+            return TaskListPolicy.planningTabs(for: scoped(data, scope), relativeTo: today, firstWeekday: 5, calendar: calendar)
+        }
+
+        let before = tabs([pending, nextWeek])
+        XCTAssertEqual(before.map(\.filter), [.all, .thisWeek, .nextWeek])
+        XCTAssertEqual(before.map(\.count), [2, 1, 1])
+
+        var finished = pending
+        finished.completedAt = today
+        let after = tabs([finished, nextWeek])
+        XCTAssertEqual(after.map(\.filter), before.map(\.filter))
+        XCTAssertEqual(after.map(\.count), [1, 0, 1])
+        let completed = TaskListPolicy.completedTasks(in: scope, data: LedgerData(projects: [project], tasks: [finished]),
+                                                       relativeTo: today, firstWeekday: 5, calendar: calendar)
+        XCTAssertEqual(completed.filter { TaskPlanFilter.thisWeek.includes($0, relativeTo: today, firstWeekday: 5, calendar: calendar) }, [finished])
+        XCTAssertEqual(tabs([]).map(\.filter), [.all, .thisWeek])
+    }
+
+    func testDetailedPlanningTabsKeepHistoricalPeriodsAndFollowChronologicalOrder() {
+        let cycle = WorkCycle(firstWeekday: 5, isCalendarMonth: true)
+        let august = TaskPlanFilter.week(date("2026-08-01T00:00:00+08:00"))
+        let september = TaskPlanFilter.week(date("2026-09-01T00:00:00+08:00"))
+        let january = TaskPlanFilter.week(date("2027-01-01T00:00:00+08:00"))
+        let overdue = WorkTask(title: "September plan", plannedAt: date("2026-09-11T00:00:00+08:00"))
+        let current = WorkTask(title: "October plan", plannedAt: today)
+        let future = WorkTask(title: "January plan", plannedAt: date("2027-01-24T00:00:00+08:00"))
+        let unplanned = WorkTask(title: "Unscheduled")
+        let finished = WorkTask(title: "August completion", completedAt: date("2026-08-31T00:00:00+08:00"), plannedAt: today)
+        let pending = [future, overdue, unplanned, current]
+        let tabs = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: [finished], cycle: cycle,
+                                                      relativeTo: today, calendar: calendar)
+        let order = tabs.map(\.filter)
+        XCTAssertEqual(order, [.all, august, september, .thisWeek, .nextWeek, january, .unscheduled])
+        XCTAssertEqual(tabs.map(\.count), [4, 0, 1, 2, 0, 1, 1])
+
+        let searched = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: [finished], cycle: cycle,
+                                                          relativeTo: today, matching: [overdue.id], calendar: calendar)
+        XCTAssertEqual(searched.map(\.filter), order)
+        XCTAssertEqual(searched.map(\.count), [1, 0, 1, 1, 0, 0, 0])
+        let before = TaskViewContext(scope: .all, filter: .thisWeek, search: "")
+        let after = TaskViewContext(scope: .all, filter: september, search: "")
+        XCTAssertEqual(TaskListSlide.between(before, after, projectIDs: [], filterOrder: order), .horizontal(forward: false))
+    }
+
+    func testCustomCycleCountsVisibilityAndDropAgree() throws {
+        let project = Project(name: "Review")
+        let task = WorkTask(projectID: project.id, title: "Held until Friday", plannedAt: date("2026-10-23T00:00:00+08:00"))
+        let finished = WorkTask(projectID: project.id, title: "Earlier in the same cycle", completedAt: date("2026-10-14T12:00:00+08:00"))
+        let cycle = WorkCycle(firstWeekday: 5, lengthDays: 12, anchor: date("2026-10-13T12:00:00+08:00"))
+        let data = LedgerData(projects: [project], tasks: [task, finished])
+        let scope = SidebarItem.project(project.id)
+        let counts = TaskListPolicy.pendingCounts(data: data, relativeTo: today, reminderReference: today, firstWeekday: 5,
+                                                  calendar: calendar, cycle: cycle)
+        XCTAssertEqual(counts[scope], .init(total: 1, thisWeek: 1))
+        XCTAssertEqual(TaskListPolicy.tasks(in: .thisWeek, data: data, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle), [task])
+        XCTAssertEqual(TaskListPolicy.completedTasks(in: .thisWeek, data: data, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle), [finished])
+        XCTAssertEqual(TaskListPolicy.visibleTasks(data.tasks, projects: data.projects, scope: scope, filter: .thisWeek, search: "",
+                                                   relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle), [task, finished])
+
+        let moved = try TaskPlanDrop.applying(.nextWeek, to: task, relativeTo: today, firstWeekday: 5, calendar: calendar, cycle: cycle)
+        XCTAssertEqual(moved.plannedAt, date("2026-11-02T00:00:00+08:00"))
+        XCTAssertEqual(moved.planGranularity, .week)
+        let original = TaskViewContext(scope: scope, filter: .thisWeek, search: "")
+        let destination = TaskNavigation.destination(for: moved, after: .planned, from: original, relativeTo: today,
+                                                      firstWeekday: 5, calendar: calendar, cycle: cycle)
+        XCTAssertEqual(destination?.filter, .nextWeek)
     }
 
     func testLateCreationCallbackCannotFollowWhileNewDraftIsBeingEdited() {

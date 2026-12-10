@@ -165,3 +165,156 @@ struct TaskTabSwipeBoundary: NSViewRepresentable {
         deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }
+
+@MainActor
+struct CycleTabStrip<Selection: Hashable, Scope: Hashable, Content: View>: View {
+    let selected: Selection
+    let scrollReset: Scope
+    let content: Content
+    @State private var edgeScroll = CycleTabEdgeScroll()
+    @State private var revealedScope: Scope?
+
+    private struct Target: Equatable {
+        let selection: Selection
+        let scope: Scope
+    }
+
+    init(selected: Selection, scrollReset: Scope, @ViewBuilder content: () -> Content) {
+        self.selected = selected
+        self.scrollReset = scrollReset
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                content.background { ScrollViewProbe(edgeScroll: edgeScroll).allowsHitTesting(false) }
+            }
+            .id(scrollReset)
+            .scrollIndicators(.never, axes: .horizontal)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point): edgeScroll.hover(x: point.x)
+                case .ended: edgeScroll.stop()
+                }
+            }
+            .onDisappear { edgeScroll.stop() }
+            .task(id: Target(selection: selected, scope: scrollReset)) {
+                edgeScroll.stop()
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let anchor: UnitPoint? = revealedScope == scrollReset ? nil : .center
+                proxy.scrollTo(selected, anchor: anchor)
+                revealedScope = scrollReset
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private struct ScrollViewProbe: NSViewRepresentable {
+        let edgeScroll: CycleTabEdgeScroll
+
+        func makeNSView(context: Context) -> ProbeView {
+            let view = ProbeView()
+            view.edgeScroll = edgeScroll
+            return view
+        }
+
+        func updateNSView(_ view: ProbeView, context: Context) { view.connect() }
+
+        final class ProbeView: NSView {
+            weak var edgeScroll: CycleTabEdgeScroll?
+
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+            override func viewDidMoveToSuperview() {
+                super.viewDidMoveToSuperview()
+                connect()
+            }
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                connect()
+            }
+
+            func connect() {
+                guard let enclosingScrollView else { return }
+                edgeScroll?.connect(to: enclosingScrollView)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class CycleTabEdgeScroll {
+    private weak var scrollView: NSScrollView?
+    private var timer: Timer?
+    private var direction: CGFloat = 0
+
+    func connect(to scrollView: NSScrollView) {
+        if self.scrollView !== scrollView {
+            stop()
+            self.scrollView = scrollView
+        }
+    }
+
+    func hover(x: CGFloat) {
+        guard let clip = scrollView?.contentView,
+              let direction = edgeDirection(x: x, width: clip.bounds.width),
+              nextOrigin(in: clip, direction: direction) != nil else {
+            stop()
+            return
+        }
+        if self.direction == direction, timer != nil { return }
+        stop()
+        self.direction = direction
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.advance() }
+        }
+        timer.fireDate = Date(timeIntervalSinceNow: 0.14)
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        direction = 0
+    }
+
+    private func advance() {
+        guard let scrollView, let window = scrollView.window, window.isVisible else {
+            stop()
+            return
+        }
+        let clip = scrollView.contentView
+        let pointer = clip.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard clip.bounds.contains(pointer),
+              edgeDirection(x: pointer.x - clip.bounds.minX, width: clip.bounds.width) == direction,
+              let x = nextOrigin(in: clip, direction: direction) else {
+            stop()
+            return
+        }
+        clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    private func edgeDirection(x: CGFloat, width: CGFloat) -> CGFloat? {
+        guard x.isFinite, width > 0, x >= 0, x <= width else { return nil }
+        let edge = min(24, width / 5)
+        if x < edge { return -1 }
+        if x > width - edge { return 1 }
+        return nil
+    }
+
+    private func nextOrigin(in clip: NSClipView, direction: CGFloat) -> CGFloat? {
+        let document = clip.documentRect
+        let current = clip.bounds.minX
+        let limit = document.maxX - clip.bounds.width
+        guard limit > document.minX else { return nil }
+        let next = min(max(current + direction * 6, document.minX), limit)
+        return (next - current) * direction >= 0.5 ? next : nil
+    }
+
+    deinit { timer?.invalidate() }
+}

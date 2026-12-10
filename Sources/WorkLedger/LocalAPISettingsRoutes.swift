@@ -11,6 +11,8 @@ enum LocalAPISettingsRoutes {
          "appTimeFormat": Set(AppTimeFormat.allCases.map(\.rawValue)),
          "taskColumns": Set(TaskColumnMode.allCases.map(\.rawValue)),
          "taskDetails": Set(TaskDetailsMode.allCases.map(\.rawValue)),
+         AppWorkCycle.unitKey: [AppWorkCycle.daysUnit, AppWorkCycle.monthUnit],
+         CycleTabStyle.defaultsKey: Set(CycleTabStyle.allCases.map(\.rawValue)),
          "taskListEffect": Set(TaskListEffect.allCases.map(\.rawValue))]
     }
 
@@ -61,7 +63,8 @@ enum LocalAPISettingsRoutes {
     }
 
     private static func updateSettings(_ request: LocalAPIRequest, defaults: UserDefaults, services: AppServices?) throws {
-        let allowed = Set(enumValues.keys).union(["weekStart", "remindersEnabled", "launchAtLogin", "runInMenuBar", "reverseTabSwipe"])
+        let allowed = Set(enumValues.keys).union(["weekStart", AppWorkCycle.daysKey, AppWorkCycle.anchorKey,
+                                                  "remindersEnabled", "launchAtLogin", "runInMenuBar", "reverseTabSwipe"])
         let json = try LocalAPIJSON(request, allowed: allowed)
         guard !json.raw.isEmpty else { throw invalid("Include at least one setting to change.") }
         var changes: [String: Any] = [:]
@@ -74,6 +77,25 @@ enum LocalAPISettingsRoutes {
         if let value = try json.int("weekStart") {
             guard (1...7).contains(value) else { throw invalid("weekStart must be an integer from 1 (Sunday) to 7 (Saturday).") }
             changes["weekStart"] = value
+        }
+        if let days = try json.int(AppWorkCycle.daysKey) {
+            guard WorkCycle.supportedDays.contains(days) else { throw invalid("workCycleDays must be an integer from 1 to 365.") }
+            changes[AppWorkCycle.daysKey] = days
+        }
+        if json.contains(AppWorkCycle.anchorKey) {
+            guard let anchor = try json.decode(AppWorkCycle.anchorKey, as: Double.self), AppWorkCycle.validAnchor(anchor) else {
+                throw invalid("workCycleAnchor must be a valid Unix timestamp in seconds.")
+            }
+            changes[AppWorkCycle.anchorKey] = anchor
+        }
+        if changes[AppWorkCycle.daysKey] != nil || changes[AppWorkCycle.anchorKey] != nil || changes[AppWorkCycle.unitKey] != nil {
+            let unit = changes[AppWorkCycle.unitKey] as? String ?? defaults.string(forKey: AppWorkCycle.unitKey) ?? AppWorkCycle.daysUnit
+            let days = changes[AppWorkCycle.daysKey] as? Int ?? AppWorkCycle.make(defaults: defaults).lengthDays
+            let anchor = changes[AppWorkCycle.anchorKey] as? Double ?? defaults.double(forKey: AppWorkCycle.anchorKey)
+            if unit != AppWorkCycle.monthUnit, days != AppWorkCycle.defaultDays, AppWorkCycle.anchor(for: anchor) == nil {
+                let firstWeekday = changes["weekStart"] as? Int ?? validWeekStart(defaults)
+                changes[AppWorkCycle.anchorKey] = AppWorkCycle.seedAnchor(weekStart: firstWeekday).timeIntervalSince1970
+            }
         }
         let reminders = try json.bool("remindersEnabled")
         let login = try json.bool("launchAtLogin")
@@ -165,6 +187,10 @@ enum LocalAPISettingsRoutes {
 
     private struct Settings: Encodable {
         let weekStart: Int
+        let workCycleDays: Int
+        let workCycleAnchor: Double
+        let workCycleUnit: String
+        let cycleTabStyle: String
         let appAppearance: String
         let appTextSize: String
         let appLanguage: String
@@ -179,6 +205,12 @@ enum LocalAPISettingsRoutes {
 
         @MainActor init(defaults: UserDefaults, services: AppServices?) {
             weekStart = validWeekStart(defaults)
+            let cycle = AppWorkCycle.make(defaults: defaults)
+            workCycleDays = cycle.lengthDays
+            workCycleUnit = cycle.isCalendarMonth ? AppWorkCycle.monthUnit : AppWorkCycle.daysUnit
+            cycleTabStyle = (CycleTabStyle(rawValue: defaults.string(forKey: CycleTabStyle.defaultsKey) ?? "") ?? .compact).rawValue
+            let anchor = defaults.double(forKey: AppWorkCycle.anchorKey)
+            workCycleAnchor = AppWorkCycle.validAnchor(anchor) ? anchor : 0
             appAppearance = (AppAppearance(rawValue: defaults.string(forKey: "appAppearance") ?? "") ?? .system).rawValue
             appTextSize = (AppTextSize(rawValue: defaults.string(forKey: "appTextSize") ?? "") ?? .standard).rawValue
             appLanguage = (AppLanguage(rawValue: defaults.string(forKey: "appLanguage") ?? "") ?? .system).rawValue

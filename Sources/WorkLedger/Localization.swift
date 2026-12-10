@@ -10,10 +10,10 @@ enum AppLocalization {
         #endif
     }
 
-    static func resolvedLanguageIdentifier(for preference: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+    static func resolvedLanguageIdentifier(for preference: String, preferredLanguages: [String]? = nil) -> String {
         if preference == "en" { return "en" }
         if preference == "zh-Hans" { return "zh-Hans" }
-        for language in preferredLanguages {
+        for language in preferredLanguages ?? Locale.preferredLanguages {
             if language.lowercased().hasPrefix("en") { return "en" }
             if language.lowercased().hasPrefix("zh") { return "zh-Hans" }
         }
@@ -38,16 +38,22 @@ enum AppLocalization {
     }
 
     static func bundle(for languageIdentifier: String) -> Bundle {
-        resolvedLanguageIdentifier(for: languageIdentifier) == "en" ? englishBundle : chineseBundle
+        let language = resolvedLanguageIdentifier(for: languageIdentifier)
+        return bundle(forResolvedLanguage: language)
+    }
+
+    private static func bundle(forResolvedLanguage language: String) -> Bundle {
+        language == "en" ? englishBundle : chineseBundle
     }
 
     static func string(_ key: String.LocalizationValue, languageIdentifier: String? = nil) -> String {
-        let language = resolvedLanguageIdentifier(for: languageIdentifier ?? self.languageIdentifier)
-        return String(localized: key, bundle: bundle(for: language), locale: Locale(identifier: language))
+        let language = languageIdentifier.map { resolvedLanguageIdentifier(for: $0) } ?? self.languageIdentifier
+        return String(localized: key, bundle: bundle(forResolvedLanguage: language), locale: Locale(identifier: language))
     }
 
     static func label(_ source: String, languageIdentifier: String? = nil) -> String {
-        bundle(for: languageIdentifier ?? self.languageIdentifier).localizedString(forKey: source, value: source, table: nil)
+        let language = languageIdentifier.map { resolvedLanguageIdentifier(for: $0) } ?? self.languageIdentifier
+        return bundle(forResolvedLanguage: language).localizedString(forKey: source, value: source, table: nil)
     }
 }
 

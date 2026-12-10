@@ -6,6 +6,10 @@ struct PreferencesView: View {
     @EnvironmentObject private var store: WorkStore
     @EnvironmentObject private var services: AppServices
     @AppStorage("weekStart") private var weekStart = 5
+    @AppStorage(AppWorkCycle.daysKey) private var workCycleDays = AppWorkCycle.defaultDays
+    @AppStorage(AppWorkCycle.anchorKey) private var workCycleAnchor = 0.0
+    @AppStorage(AppWorkCycle.unitKey) private var workCycleUnit = AppWorkCycle.daysUnit
+    @AppStorage(CycleTabStyle.defaultsKey) private var cycleTabStyle: CycleTabStyle = .compact
     @AppStorage("taskListEffect") private var listEffect: TaskListEffect = .slide
     @AppStorage("reverseTabSwipe") private var reverseTabSwipe = false
     @AppStorage("appAppearance") private var appearance: AppAppearance = .system
@@ -19,6 +23,22 @@ struct PreferencesView: View {
     @State private var showToken = false
     @State private var confirmRotate = false
     @State private var showAPIHelp = false
+    @State private var editingCustomCycle = false
+
+    private enum CycleLength: Int, CaseIterable {
+        case oneWeek = 7, twoWeeks = 14, threeWeeks = 21, fourWeeks = 28, calendarMonth = -1, custom = 0
+
+        var title: String {
+            switch self {
+            case .oneWeek: return L("一周")
+            case .twoWeeks: return L("两周")
+            case .threeWeeks: return L("三周")
+            case .fourWeeks: return L("四周")
+            case .calendarMonth: return L("自然月")
+            case .custom: return L("自定义天数")
+            }
+        }
+    }
 
     private enum Page: String, CaseIterable, Identifiable {
         case general, appearance, reminders, api, data, about
@@ -100,20 +120,78 @@ struct PreferencesView: View {
                 }
                 Button(L("打开系统登录项")) { services.openLoginItemSettings() }
                 Toggle(L("显示菜单栏图标"), isOn: $runInMenuBar)
-                Text(L("菜单栏显示本周待办任务。隐藏图标后，仍可从 Dock 打开应用并在此重新开启。"))
+                Text(L("菜单栏显示当前工作周期的待办任务。可从 Dock 打开应用并重新开启菜单栏图标。"))
                     .appFont(.caption).foregroundStyle(.secondary)
             }
-            Section(L("工作周期")) {
+            workCycleSettings
+        }
+    }
+
+    private var cycleLength: CycleLength {
+        if workCycleUnit == AppWorkCycle.monthUnit { return .calendarMonth }
+        let days = WorkCycle.supportedDays.contains(workCycleDays) ? workCycleDays : AppWorkCycle.defaultDays
+        return editingCustomCycle ? .custom : (CycleLength(rawValue: days) ?? .custom)
+    }
+
+    private var workCycleSettings: some View {
+        let cycle = AppWorkCycle.make(days: workCycleDays, weekStart: weekStart, anchorTimestamp: workCycleAnchor, unit: workCycleUnit)
+        let range = cycle.range(containing: Date())
+        let days = Binding(get: { cycle.lengthDays }, set: setCycleDays)
+        let anchor = Binding(get: { AppWorkCycle.anchor(for: workCycleAnchor) ?? AppWorkCycle.seedAnchor(weekStart: weekStart) },
+                             set: { date in
+            let day = Calendar.current.startOfDay(for: date).timeIntervalSince1970
+            workCycleAnchor = day == 0 ? 1 : day
+        })
+        return Section(L("工作周期")) {
+            Picker(L("周期长度"), selection: Binding(get: { cycleLength }, set: { length in
+                editingCustomCycle = length == .custom
+                if length == .calendarMonth {
+                    workCycleUnit = AppWorkCycle.monthUnit
+                } else {
+                    setCycleDays(length == .custom ? cycle.lengthDays : length.rawValue)
+                    workCycleUnit = AppWorkCycle.daysUnit
+                }
+            })) {
+                ForEach(CycleLength.allCases, id: \.self) { length in Text(length.title).tag(length) }
+            }.id("cycleLength.\(language.localeIdentifier)")
+            if cycleLength == .custom {
+                LabeledContent(L("周期天数")) {
+                    HStack(spacing: 6) {
+                        TextField(L("周期天数"), value: days, format: .number.grouping(.never))
+                            .labelsHidden().frame(width: 54).multilineTextAlignment(.trailing)
+                        Stepper(L("周期天数"), value: days, in: WorkCycle.supportedDays).labelsHidden()
+                    }
+                }
+            }
+            if cycle.isCalendarMonth {
+                Text(L("自然月从每月 1 日开始，周期长度随月份调整。"))
+                    .appFont(.caption).foregroundStyle(.secondary)
+            } else {
                 Picker(L("每周开始日"), selection: $weekStart) {
                     ForEach(weekdayChoices, id: \.0) { value, title in Text(title).tag(value) }
                 }.id("weekStart.\(language.localeIdentifier)")
-                let range = WorkPeriod.range(containing: Date(), firstWeekday: weekStart)
-                Text(L("当前周期：\(dateText(range.start)) — \(dateText(range.end.addingTimeInterval(-1)))"))
-                    .appFont(.caption).foregroundStyle(.secondary)
-                Text(L("计划分组、本周数量和完成历史会同步重算，原有计划、截止、提醒和完成日期保持不变。"))
+            }
+            if !cycle.isWeekly && !cycle.isCalendarMonth {
+                DatePicker(L("周期基准日期"), selection: anchor, displayedComponents: .date)
+                    .datePickerStyle(.field)
+                Text(cycle.alignsToWeekStart
+                     ? L("以基准日期所在的周为第一周，按每周开始日对齐。")
+                     : L("从基准日期开始，每隔指定天数开启一个周期。"))
                     .appFont(.caption).foregroundStyle(.secondary)
             }
+            Text(L("当前周期：\(dateText(range.start)) — \(dateText(range.end.addingTimeInterval(-1)))"))
+                .appFont(.caption).foregroundStyle(.secondary)
+            Text(L("修改后会重新计算计划分组、周期任务数和完成历史。"))
+                .appFont(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func setCycleDays(_ days: Int) {
+        guard WorkCycle.supportedDays.contains(days) else { return }
+        if days != AppWorkCycle.defaultDays, AppWorkCycle.anchor(for: workCycleAnchor) == nil {
+            workCycleAnchor = AppWorkCycle.seedAnchor(weekStart: weekStart).timeIntervalSince1970
+        }
+        workCycleDays = days
     }
 
     private var appearanceSettings: some View {
@@ -145,18 +223,21 @@ struct PreferencesView: View {
                 Picker(L("默认内容"), selection: $details) {
                     ForEach(TaskDetailsMode.allCases) { item in Text(item.title).tag(item) }
                 }.id("details.\(language.localeIdentifier)")
+                Picker(L("周期标签"), selection: $cycleTabStyle) {
+                    ForEach(CycleTabStyle.allCases) { item in Text(item.title).tag(item) }
+                }.id("cycleTabStyle.\(language.localeIdentifier)")
                 Text(L("各项目可单独记住显示方式。空间不足或字体较大时会减少列数，保持任务可读。"))
                     .appFont(.caption).foregroundStyle(.secondary)
             }
             Section(L("列表切换效果")) {
                 Toggle(L("反转左右滑动方向"), isOn: $reverseTabSwipe)
-                Text(L("反转触控板双指和鼠标横向滑动切换周标签的方向，立即生效。"))
+                Text(L("反转触控板双指和鼠标横向滑动切换周期标签的方向，立即生效。"))
                     .appFont(.caption).foregroundStyle(.secondary)
                 Picker(L("切换效果"), selection: $listEffect) {
                     ForEach(TaskListEffect.allCases) { effect in Text(effect.title).tag(effect) }
                 }.id("listEffect.\(language.localeIdentifier)")
                 Text(listEffect.summary).appFont(.caption).foregroundStyle(.secondary)
-                Text(L("项目上下切换，周标签左右切换；时长为 0.18 秒，并遵循系统的“减少动态效果”。"))
+                Text(L("项目上下切换，周期标签左右切换。动画持续 0.18 秒，遵循系统的“减少动态效果”。"))
                     .appFont(.caption).foregroundStyle(.secondary)
             }
         }
@@ -265,12 +346,16 @@ struct PreferencesView: View {
     private var about: some View {
         Group {
             Section(L("工作清单")) {
+                Text(L("按周、多周、自然月或自定义周期安排工作，在任务列表里直接查看和编辑明细、步骤、附件及日期。"))
                 LabeledContent(L("版本"), value: version)
                 LabeledContent(L("开源许可证"), value: "MIT License")
                 Text("Copyright © 2026 WeekStride contributors")
                     .appFont(.caption).foregroundStyle(.secondary)
                 Text(L("离线使用，无需账号。任务内容保存在本机，是否开启本地 API 由你决定。"))
                     .appFont(.caption).foregroundStyle(.secondary)
+            }
+            Section(L("软件更新")) {
+                WeekStrideUpdateSettings(updater: services.updater)
             }
             Section(L("键盘与编辑")) {
                 LabeledContent(L("新增任务"), value: "⌘N")
@@ -307,5 +392,42 @@ struct PreferencesView: View {
     private var version: String {
         let info = Bundle.main.infoDictionary ?? [:]
         return "\(info["CFBundleShortVersionString"] as? String ?? "—") (\(info["CFBundleVersion"] as? String ?? "—"))"
+    }
+}
+
+private struct WeekStrideUpdateSettings: View {
+    @ObservedObject var updater: WeekStrideUpdater
+
+    var body: some View {
+        if updater.isAvailable {
+            Toggle(L("自动检查并下载更新"), isOn: Binding(get: { updater.automatic }, set: { updater.setAutomatic($0) }))
+            Text(L("开启后，应用会定期检查 GitHub，将新版本下载并校验后等待你安装。"))
+                .appFont(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button(L("检查更新")) { updater.check() }.disabled(updater.busy)
+                if updater.busy { ProgressView().controlSize(.small) }
+            }
+            if !updater.status.isEmpty {
+                Text(updater.status).appFont(.caption).foregroundStyle(.secondary)
+            }
+            if let release = updater.available {
+                HStack {
+                    if updater.archiveURL != nil {
+                        Button(L("在 Finder 中显示更新包")) { updater.revealArchive() }
+                    } else {
+                        Button(L("下载并校验更新包")) { updater.download() }
+                    }
+                    Link(L("查看发行说明"), destination: release.notesURL)
+                }.disabled(updater.busy)
+                if updater.archiveURL != nil {
+                    Text(L("解压后退出 WeekStride，再将新版拖入“应用程序”完成替换。通过 Homebrew 安装的用户请继续使用 Homebrew 更新。"))
+                        .appFont(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            Text(L("自动更新适用于 Apple 芯片版正式应用。"))
+                .appFont(.caption).foregroundStyle(.secondary)
+        }
+        Link(L("打开 GitHub 发布页"), destination: WeekStrideRelease.page)
     }
 }

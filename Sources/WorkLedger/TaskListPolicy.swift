@@ -2,6 +2,47 @@ import Foundation
 import WorkLedgerCore
 
 enum TaskListPolicy {
+    struct Counts: Equatable {
+        var total = 0
+        var thisWeek = 0
+
+        mutating func add(isThisWeek: Bool) {
+            total += 1
+            if isThisWeek { thisWeek += 1 }
+        }
+    }
+
+    static func pendingCounts(data: LedgerData, relativeTo now: Date, reminderReference: Date,
+                              firstWeekday: Int, calendar: Calendar = .current, cycle: WorkCycle? = nil) -> [SidebarItem: Counts] {
+        let activeProjects = Set(data.projects.lazy.filter { !$0.isArchived }.map(\.id))
+        let today = calendar.startOfDay(for: now)
+        let soon = calendar.date(byAdding: .day, value: 8, to: today)!
+        let thisWeek = TaskPlanFilter.thisWeek.predicate(relativeTo: now, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
+        var counts: [SidebarItem: Counts] = [:]
+        for task in data.tasks where task.completedAt == nil {
+            let isThisWeek = thisWeek(task)
+            if let projectID = task.projectID {
+                counts[.project(projectID), default: Counts()].add(isThisWeek: isThisWeek)
+                // An explicitly selected project retains its counts even when archived.
+                guard activeProjects.contains(projectID) else { continue }
+            }
+            counts[.all, default: Counts()].add(isThisWeek: isThisWeek)
+            if isThisWeek { counts[.thisWeek, default: Counts()].add(isThisWeek: true) }
+            if task.isStarred { counts[.starred, default: Counts()].add(isThisWeek: isThisWeek) }
+            if let due = task.dueAt {
+                if due < today { counts[.overdue, default: Counts()].add(isThisWeek: isThisWeek) }
+                else if due < soon { counts[.upcoming, default: Counts()].add(isThisWeek: isThisWeek) }
+            }
+            if let reminder = task.reminderAt, reminder <= reminderReference {
+                counts[.reminders, default: Counts()].add(isThisWeek: isThisWeek)
+            }
+            for tagID in Set(task.tagIDs) {
+                counts[.tag(tagID), default: Counts()].add(isThisWeek: isThisWeek)
+            }
+        }
+        return counts
+    }
+
     static func isTimeSensitive(_ scope: SidebarItem) -> Bool {
         switch scope {
         case .starred, .upcoming, .overdue, .reminders: return true
@@ -9,12 +50,62 @@ enum TaskListPolicy {
         }
     }
 
+    static func planningTabs(for pending: [WorkTask], relativeTo today: Date, firstWeekday: Int,
+                             calendar: Calendar = .current, cycle: WorkCycle? = nil) -> [(filter: TaskPlanFilter, count: Int)] {
+        let groups = TaskPlanFilter.grouped(for: pending, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
+        let thisWeekCount = groups.first { $0.filter == .thisWeek }?.tasks.count ?? 0
+        return [(.all, pending.count), (.thisWeek, thisWeekCount)]
+            + groups.filter { $0.filter != .thisWeek }.map { ($0.filter, $0.tasks.count) }
+    }
+
+    static func detailedPlanningTabs(pending: [WorkTask], completed: [WorkTask], cycle: WorkCycle,
+                                     relativeTo today: Date, matching: Set<UUID>? = nil, selected: TaskPlanFilter = .thisWeek,
+                                     calendar: Calendar = .current) -> [(filter: TaskPlanFilter, count: Int)] {
+        let current = cycle.range(containing: today, calendar: calendar)
+        var counts = [current.start: 0, current.end: 0]
+        var startByDate: [Date: Date] = [:]
+        var total = 0
+        var unscheduled: Int?
+
+        func include(_ task: WorkTask, date: Date?, isPending: Bool) {
+            let count = isPending && (matching?.contains(task.id) ?? true) ? 1 : 0
+            total += count
+            guard let date else {
+                unscheduled = (unscheduled ?? 0) + count
+                return
+            }
+            let day = calendar.startOfDay(for: date)
+            let start = startByDate[day] ?? cycle.range(containing: day, calendar: calendar).start
+            startByDate[day] = start
+            counts[start, default: 0] += count
+            // Keep overdue unfinished work visible in the active cycle too.
+            if start < current.start { counts[current.start, default: 0] += count }
+        }
+
+        for task in pending { include(task, date: task.plannedAt, isPending: true) }
+        for task in completed { include(task, date: task.completedAt, isPending: false) }
+        if case .week(let date) = selected {
+            let start = cycle.range(containing: date, calendar: calendar).start
+            if counts[start] == nil { counts[start] = 0 }
+        } else if selected == .unscheduled, unscheduled == nil {
+            unscheduled = 0
+        }
+
+        var tabs: [(filter: TaskPlanFilter, count: Int)] = [(.all, total)]
+        for start in counts.keys.sorted() {
+            let filter: TaskPlanFilter = start == current.start ? .thisWeek : (start == current.end ? .nextWeek : .week(start))
+            tabs.append((filter, counts[start] ?? 0))
+        }
+        if let unscheduled { tabs.append((.unscheduled, unscheduled)) }
+        return tabs
+    }
+
     static func tasks(in scope: SidebarItem, data: LedgerData, relativeTo now: Date, firstWeekday: Int,
-                      calendar: Calendar = .current, historyInterval: DateInterval? = nil) -> [WorkTask] {
+                      calendar: Calendar = .current, historyInterval: DateInterval? = nil, cycle: WorkCycle? = nil) -> [WorkTask] {
         let activeProjects = Set(data.projects.filter { !$0.isArchived }.map(\.id))
         let today = calendar.startOfDay(for: now)
         let soon = calendar.date(byAdding: .day, value: 8, to: today)!
-        let thisWeek = TaskPlanFilter.thisWeek.predicate(relativeTo: now, firstWeekday: firstWeekday, calendar: calendar)
+        let thisWeek = TaskPlanFilter.thisWeek.predicate(relativeTo: now, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         return data.tasks.filter { task in
             if scope == .completed { return task.matchesCompletedHistory(in: historyInterval) }
             if case .project(let id) = scope { return task.projectID == id && task.completedAt == nil }
@@ -33,8 +124,9 @@ enum TaskListPolicy {
     }
 
     static func visibleTasks(_ tasks: [WorkTask], projects: [Project], tags: [TaskTag] = [], scope: SidebarItem, filter: TaskPlanFilter,
-                             search: String, relativeTo today: Date, firstWeekday: Int, calendar: Calendar = .current) -> [WorkTask] {
-        let includes = filter.predicate(relativeTo: today, firstWeekday: firstWeekday, calendar: calendar)
+                             search: String, relativeTo today: Date, firstWeekday: Int, calendar: Calendar = .current,
+                             cycle: WorkCycle? = nil) -> [WorkTask] {
+        let includes = filter.predicate(relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         return tasks.filter { task in
             TaskListStructure.matches(task, projects: projects, tags: tags, search: search)
                 && (scope == .completed || isTimeSensitive(scope) || includes(task))
@@ -58,9 +150,9 @@ enum TaskListPolicy {
     }
 
     static func completedTasks(in scope: SidebarItem, data: LedgerData, relativeTo today: Date,
-                               firstWeekday: Int, calendar: Calendar = .current) -> [WorkTask] {
+                               firstWeekday: Int, calendar: Calendar = .current, cycle: WorkCycle? = nil) -> [WorkTask] {
         let activeProjects = Set(data.projects.filter { !$0.isArchived }.map(\.id))
-        let thisWeek = TaskPlanFilter.thisWeek.predicate(relativeTo: today, firstWeekday: firstWeekday, calendar: calendar)
+        let thisWeek = TaskPlanFilter.thisWeek.predicate(relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         return data.tasks.filter { task in
             guard task.completedAt != nil else { return false }
             if case .project(let id) = scope { return task.projectID == id }

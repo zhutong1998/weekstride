@@ -8,6 +8,7 @@ import WorkLedgerCore
 
 @MainActor
 final class AppServices: ObservableObject {
+    let updater = WeekStrideUpdater()
     @Published var apiEnabled = false
     @Published private var apiStatusMessage: String.LocalizationValue = "已关闭"
     @Published var apiToken = ""
@@ -79,10 +80,9 @@ final class AppServices: ObservableObject {
 
     init(store: WorkStore, recoveryMode: Bool = false) {
         self.store = store
-        let root = ProcessInfo.processInfo.environment["WORKLEDGER_DATA_DIR"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("local.workledger")
-        tokenURL = root.appendingPathComponent("api-token")
+        tokenURL = store.directory.appendingPathComponent("api-token")
         guard !recoveryMode else { return }
+        updater.checkAutomaticallyIfNeeded()
         _ = notifications
         refreshLaunchAtLoginStatus()
         server.onStatus = { [weak self] message in
@@ -119,6 +119,7 @@ final class AppServices: ObservableObject {
         activation = Publishers.MergeMany(events).receive(on: RunLoop.main).sink { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.updater.checkAutomaticallyIfNeeded()
                 self.refreshLaunchAtLoginStatus()
                 await self.refreshNotifications(self.store.data.tasks, force: true)
             }

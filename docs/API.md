@@ -158,9 +158,10 @@ Filters combine with AND. With no status filter, both open and completed tasks a
 | `tagId` | Existing tag UUID; matches tasks carrying that tag |
 | `starred` | `true` or `false`; filters the task's starred flag |
 | `search` | Case-insensitive substring across title, details, notes, step titles, attachment names, and assigned tag names |
-| `plan` | `thisWeek`, `nextWeek`, `week`, or `unscheduled` |
+| `plan` | `thisWeek`, `nextWeek`, `week`, `thisCycle`, `nextCycle`, `cycle`, or `unscheduled` |
 | `week` | ISO date-time required only with `plan=week`; selects its containing working week |
-| `overduePlan` | `true` or `false`, using planning-overdue rules |
+| `cycle` | ISO date-time required only with `plan=cycle`; selects its containing work cycle |
+| `overduePlan` | `true` or `false`, using the configured cycle for period-granularity plans and the local date for day-granularity plans |
 | `urgent` | `true` or `false`; true means an open task with a due date or reminder at or before now |
 | `dueFrom`, `dueBefore` | Due-date interval: inclusive lower bound, exclusive upper bound |
 | `reminderFrom`, `reminderBefore` | Reminder interval, with the same bounds |
@@ -168,10 +169,11 @@ Filters combine with AND. With no status filter, both open and completed tasks a
 
 Date bounds require ISO date-times. A task without the relevant date does not match a bounded interval. If both bounds are present, `From` must be earlier than `Before`.
 
-Week filters use the configured `weekStart` and the Mac's current calendar/time zone. `thisWeek` includes open tasks planned before the end of the current working week, including overdue plans; completed tasks match their **actual completion week**. `nextWeek` and `week` use completion time for completed tasks, otherwise planned time. `unscheduled` matches only open tasks without a planned date.
+Week filters use seven-day windows with the configured `weekStart`. Cycle filters use the app's work cycle length and anchor. The Mac's calendar and time zone determine dates in both cases. `thisWeek` and `thisCycle` include older unfinished plans. Completed tasks use their actual completion time. `unscheduled` matches open tasks without a planned date.
 
 ```bash
 api '/v1/tasks?status=open&plan=thisWeek'
+api '/v1/tasks?status=open&plan=thisCycle'
 api '/v1/tasks?projectId=none&overduePlan=true'
 
 # --data-urlencode avoids treating a time-zone + sign as a space.
@@ -209,15 +211,18 @@ Restoration is rejected with `409` if the task ID already exists. References mus
 | `nextWeek` | Omit | Replan into the next working week |
 | `weekAfterNext` | Omit | Replan two weeks ahead |
 | `week` | Required ISO date-time | Normalize to the start of its configured working week |
+| `thisCycle` | Omit | Replan into the current configured work cycle |
+| `nextCycle` | Omit | Replan into the next configured work cycle |
+| `cycle` | Required ISO date-time | Normalize to the beginning of its containing work cycle |
 | `day` | Required ISO date-time | Normalize to the start of that local calendar day |
 | `unscheduled` | Omit | Clear only the plan and its granularity |
 
-Relative choices use the current local day and calendar-week offsets, so selecting this week or a future week clears an old planning-overdue state. An explicitly chosen past week/day can still be overdue. Due date, reminder, project, text, steps, and completion history remain unchanged. Reopen a completed task before using this endpoint.
+Relative week choices use the current local day and seven-day offsets. Relative cycle choices follow the configured cycle length and anchor. A selected past period or day can be overdue. This endpoint changes the plan date and granularity. Reopen a completed task before replanning it.
 
 ```bash
 api '/v1/tasks/TASK_ID/plan' --request POST \
   --header 'Content-Type: application/json' \
-  --data '{"plan":"nextWeek"}'
+  --data '{"plan":"nextCycle"}'
 ```
 
 ## Completion, reopening, and actual dates
@@ -314,6 +319,10 @@ Use these raw values, rather than translated UI labels:
 | Field | Accepted values |
 |---|---|
 | `weekStart` | Integer `1` through `7`: Sunday through Saturday; default `5` (Thursday) |
+| `workCycleUnit` | `days` (default) or `month`. Calendar-month cycles start on the first day of each month. |
+| `workCycleDays` | Integer `1` through `365`; default `7`. Sets the cycle length in `days` mode. |
+| `workCycleAnchor` | Unix timestamp in seconds for fixed-day cycles. A 14-, 21-, or 28-day cycle aligns the anchor's week to `weekStart`. Other custom lengths start on the anchor's local date. When a custom cycle is set, `0` seeds the anchor from the start of the current week. |
+| `cycleTabStyle` | `compact` (default) or `detailed` |
 | `appAppearance` | `system`, `light`, `dark` |
 | `appTextSize` | `small`, `standard`, `large`, `extraLarge` |
 | `appLanguage` | `system`, `zh-Hans`, `en` |

@@ -40,6 +40,10 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
             let before = defaults.dictionaryRepresentation()
             let settings = try object(request(), defaults: defaults, store: store)
             XCTAssertEqual(settings["weekStart"] as? Int, 5)
+            XCTAssertEqual(settings["workCycleDays"] as? Int, 7)
+            XCTAssertEqual(settings["workCycleAnchor"] as? Double, 0)
+            XCTAssertEqual(settings["workCycleUnit"] as? String, "days")
+            XCTAssertEqual(settings["cycleTabStyle"] as? String, "compact")
             for (key, value) in ["appAppearance": "system", "appTextSize": "standard", "appLanguage": "system",
                                  "appTimeFormat": "system", "taskColumns": "one", "taskDetails": "expanded", "taskListEffect": "slide"] {
                 XCTAssertEqual(settings[key] as? String, value)
@@ -98,6 +102,46 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
         }
     }
 
+    func testWorkCycleSettingsPersistAnchorAndPreserveStoredDates() throws {
+        try fixture { defaults, store in
+            let date = Date(timeIntervalSince1970: 1_800_000_000)
+            let task = WorkTask(title: "Keep the plan", dueAt: date, plannedAt: date, planGranularity: .week)
+            try store.saveTask(task)
+            let before = store.data
+
+            let seeded = try object(request(method: "PATCH", body: #"{"workCycleDays":14,"weekStart":2}"#), defaults: defaults, store: store)
+            XCTAssertEqual(seeded["workCycleDays"] as? Int, 14)
+            XCTAssertEqual(seeded["workCycleAnchor"] as? Double, AppWorkCycle.seedAnchor(weekStart: 2).timeIntervalSince1970)
+
+            let selected = try object(request(method: "PATCH", body: #"{"workCycleDays":10,"workCycleAnchor":1800000000}"#), defaults: defaults, store: store)
+            XCTAssertEqual(selected["workCycleAnchor"] as? Double, 1_800_000_000)
+            XCTAssertEqual(AppWorkCycle.make(defaults: defaults).lengthDays, 10)
+            XCTAssertEqual(AppWorkCycle.make(defaults: defaults).anchor, date)
+            XCTAssertEqual(store.data, before)
+        }
+    }
+
+    func testCalendarMonthPreservesFixedCyclePreferencesAndTabStyle() throws {
+        try fixture { defaults, store in
+            let fixed = try object(request(method: "PATCH", body: #"{"workCycleDays":28,"workCycleAnchor":1800000000}"#), defaults: defaults, store: store)
+            XCTAssertEqual(fixed["workCycleDays"] as? Int, 28)
+            XCTAssertTrue(AppWorkCycle.make(defaults: defaults).alignsToWeekStart)
+
+            let monthly = try object(request(method: "PATCH", body: #"{"workCycleUnit":"month","cycleTabStyle":"detailed"}"#), defaults: defaults, store: store)
+            XCTAssertEqual(monthly["workCycleUnit"] as? String, "month")
+            XCTAssertEqual(monthly["cycleTabStyle"] as? String, "detailed")
+            let month = AppWorkCycle.make(defaults: defaults)
+            XCTAssertTrue(month.isCalendarMonth)
+            XCTAssertFalse(month.isWeekly)
+            XCTAssertFalse(month.alignsToWeekStart)
+
+            let restored = try object(request(method: "PATCH", body: #"{"workCycleUnit":"days"}"#), defaults: defaults, store: store)
+            XCTAssertEqual(restored["workCycleDays"] as? Int, 28)
+            XCTAssertEqual(restored["workCycleAnchor"] as? Double, 1_800_000_000)
+            XCTAssertEqual(restored["cycleTabStyle"] as? String, "detailed")
+        }
+    }
+
     func testInvalidSettingsAndUnavailableServicesRejectWholePatch() throws {
         try fixture { defaults, store in
             defaults.set("zh-Hans", forKey: "appLanguage")
@@ -111,7 +155,11 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
                            #"{"reverseTabSwipe":"true"}"#, #"{"reverseTabSwipe":1}"#, #"{"reverseTabSwipe":null}"#,
                            #"{"appLanguage":"en","reverseTabSwipe":0}"#, #"{"reverseTabSwipe":true,"weekStart":9}"#,
                            #"{"appLanguage":"en","remindersEnabled":false}"#, #"{"appLanguage":"en","launchAtLogin":true}"#,
-                           #"{"appLanguage":"en","weekStart":9}"#, #"{"appLanguage":"en","appLanguage":"system"}"#]
+                           #"{"appLanguage":"en","weekStart":9}"#, #"{"appLanguage":"en","appLanguage":"system"}"#,
+                           #"{"workCycleDays":0,"weekStart":2}"#, #"{"workCycleDays":366}"#, #"{"workCycleDays":true}"#,
+                           #"{"workCycleAnchor":true}"#, #"{"workCycleAnchor":null}"#, #"{"workCycleAnchor":1e100}"#,
+                           #"{"workCycleUnit":"calendar","cycleTabStyle":"detailed"}"#, #"{"workCycleUnit":null}"#,
+                           #"{"cycleTabStyle":"expanded"}"#]
             for body in invalid {
                 reject(request(method: "PATCH", body: body), defaults: defaults, store: store)
                 XCTAssertEqual(defaults.dictionaryRepresentation() as NSDictionary, before as NSDictionary, body)

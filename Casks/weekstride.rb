@@ -5,7 +5,7 @@ cask "weekstride" do
   url "https://github.com/zhutong1998/weekstride/releases/download/v#{version.csv.first}/weekstride-#{version.csv.first}-#{version.csv.second}-macos-arm64.zip"
   name "WeekStride"
   name "周程"
-  desc "Weekly task planner with local storage"
+  desc "Local task planner with flexible work cycles and an optional API"
   homepage "https://github.com/zhutong1998/weekstride"
 
   depends_on arch: :arm64

@@ -1,5 +1,79 @@
 import Foundation
 import SwiftUI
+import WorkLedgerCore
+
+enum AppWorkCycle {
+    static let daysKey = "workCycleDays"
+    static let anchorKey = "workCycleAnchor"
+    static let unitKey = "workCycleUnit"
+    static let daysUnit = "days"
+    static let monthUnit = "month"
+    static let defaultDays = 7
+    static let defaultWeekStart = 5
+
+    static func make(days: Int, weekStart: Int, anchorTimestamp: Double, unit: String = daysUnit) -> WorkCycle {
+        WorkCycle(firstWeekday: weekStart, lengthDays: days,
+                  anchor: anchor(for: anchorTimestamp) ?? WorkCycle.defaultAnchor,
+                  isCalendarMonth: unit == monthUnit)
+    }
+
+    static func make(defaults: UserDefaults = .standard) -> WorkCycle {
+        make(days: defaults.object(forKey: daysKey) as? Int ?? defaultDays,
+             weekStart: defaults.object(forKey: "weekStart") as? Int ?? defaultWeekStart,
+             anchorTimestamp: defaults.double(forKey: anchorKey),
+             unit: defaults.string(forKey: unitKey) ?? daysUnit)
+    }
+
+    static func validAnchor(_ timestamp: Double) -> Bool {
+        timestamp.isFinite && (Date.distantPast.timeIntervalSince1970...Date.distantFuture.timeIntervalSince1970).contains(timestamp)
+    }
+
+    static func anchor(for timestamp: Double) -> Date? {
+        guard timestamp != 0, validAnchor(timestamp) else { return nil }
+        return Date(timeIntervalSince1970: timestamp)
+    }
+
+    static func seedAnchor(weekStart: Int, relativeTo date: Date = Date(), calendar: Calendar = .current) -> Date {
+        WorkPeriod.range(containing: date, firstWeekday: weekStart, calendar: calendar).start
+    }
+
+    static func currentTitle(_ cycle: WorkCycle) -> String { cycle.isWeekly ? L("本周") : L("本周期") }
+    static func nextTitle(_ cycle: WorkCycle) -> String { cycle.isWeekly ? L("下周") : L("下周期") }
+    static var currentTasksTitle: String { L("本期任务") }
+
+    static func planTitle(_ bucket: TaskPlanBucket, cycle: WorkCycle) -> String {
+        switch bucket {
+        case .thisWeek: return currentTitle(cycle)
+        case .nextWeek: return nextTitle(cycle)
+        case .weekAfterNext: return cycle.isWeekly ? localizedLabel(bucket.title) : L("下下周期")
+        default: return localizedLabel(bucket.title)
+        }
+    }
+}
+
+private struct AppWorkCycleKey: EnvironmentKey {
+    static let defaultValue = WorkCycle(firstWeekday: AppWorkCycle.defaultWeekStart)
+}
+
+extension EnvironmentValues {
+    var workCycle: WorkCycle {
+        get { self[AppWorkCycleKey.self] }
+        set { self[AppWorkCycleKey.self] = newValue }
+    }
+}
+
+enum CycleTabStyle: String, CaseIterable, Identifiable {
+    case compact, detailed
+
+    static let defaultsKey = "cycleTabStyle"
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .compact: return L("简约")
+        case .detailed: return L("明细")
+        }
+    }
+}
 
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system, light, dark

@@ -1,4 +1,5 @@
 import XCTest
+import WorkLedgerCore
 @testable import WorkLedger
 
 final class TaskDatePickerTests: XCTestCase {
@@ -19,6 +20,24 @@ final class TaskDatePickerTests: XCTestCase {
         let thursday = date("2026-10-22T09:15:00+08:00")
         XCTAssertEqual(TaskDateShortcut.nextWeek.date(relativeTo: thursday, firstWeekday: 5, calendar: calendar()),
                        date("2026-10-29T09:15:00+08:00"))
+    }
+
+    func testPlanningShortcutUsesNextCustomCycleBoundary() {
+        let reference = date("2026-10-20T16:35:12+08:00")
+        let cycle = WorkCycle(firstWeekday: 5, lengthDays: 10, anchor: date("2026-10-15T00:00:00+08:00"))
+        XCTAssertEqual(TaskDateShortcut.nextWeek.date(relativeTo: reference, firstWeekday: 5, calendar: calendar(), cycle: cycle),
+                       date("2026-10-25T16:35:12+08:00"))
+        XCTAssertEqual(TaskDateShortcut.nextWeek.date(relativeTo: reference, firstWeekday: 5, calendar: calendar()),
+                       date("2026-10-22T16:35:12+08:00"))
+    }
+
+    func testMonthlyPlanningShortcutSelectsNextMonthsFirstDay() {
+        let reference = date("2026-01-31T16:35:12+08:00")
+        let cycle = WorkCycle(firstWeekday: 5, isCalendarMonth: true)
+        XCTAssertEqual(TaskDateShortcut.nextWeek.date(relativeTo: reference, firstWeekday: 5, calendar: calendar(), cycle: cycle),
+                       date("2026-02-01T16:35:12+08:00"))
+        XCTAssertEqual(TaskDateShortcut.nextWeek.date(relativeTo: reference, firstWeekday: 5, calendar: calendar()),
+                       date("2026-02-05T16:35:12+08:00"))
     }
 
     func testShortcutsHandleMonthAndYearBoundaries() {

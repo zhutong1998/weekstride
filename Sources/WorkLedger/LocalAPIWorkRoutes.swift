@@ -5,7 +5,8 @@ import WorkLedgerCore
 enum LocalAPIWorkRoutes {
     private static let taskFields: Set<String> = ["title", "details", "notes", "projectID", "tagIDs", "isStarred", "plannedAt", "planGranularity", "dueAt", "reminderAt", "repeatRule"]
 
-    static func respond(to request: LocalAPIRequest, store: WorkStore, firstWeekday: Int) throws -> LocalAPIResponse? {
+    static func respond(to request: LocalAPIRequest, store: WorkStore, firstWeekday: Int,
+                        cycle: WorkCycle? = nil) throws -> LocalAPIResponse? {
         guard let components = URLComponents(string: request.head.target), components.scheme == nil, components.host == nil else {
             throw invalid("Invalid request target.")
         }
@@ -43,7 +44,7 @@ enum LocalAPIWorkRoutes {
         }
         if path.count == 3 {
             switch request.head.method {
-            case "GET": return try .json(tasks(query: query, store: store, firstWeekday: firstWeekday))
+            case "GET": return try .json(tasks(query: query, store: store, firstWeekday: firstWeekday, cycle: cycle))
             case "POST":
                 guard query.isEmpty else { throw invalid("This endpoint does not accept query parameters.") }
                 let json = try LocalAPIJSON(request, allowed: taskFields, required: ["title"])
@@ -111,9 +112,10 @@ enum LocalAPIWorkRoutes {
             let date = try json.date("date")
             let reference = Date()
             let current = try task(taskID, in: store)
-            _ = try planned(current, plan: plan, date: date, reference: reference, firstWeekday: firstWeekday, store: store)
+            _ = try planned(current, plan: plan, date: date, reference: reference, firstWeekday: firstWeekday, cycle: cycle, store: store)
             try LocalAPIJSON.flushEdits(taskID: taskID)
-            let candidate = try planned(task(taskID, in: store), plan: plan, date: date, reference: reference, firstWeekday: firstWeekday, store: store)
+            let candidate = try planned(task(taskID, in: store), plan: plan, date: date, reference: reference,
+                                        firstWeekday: firstWeekday, cycle: cycle, store: store)
             try store.saveTask(candidate)
             return try .json(task(taskID, in: store))
         }
@@ -186,9 +188,10 @@ enum LocalAPIWorkRoutes {
         }
     }
 
-    private static func tasks(query: [String: String], store: WorkStore, firstWeekday: Int) throws -> [WorkTask] {
-        let allowed: Set<String> = ["status", "projectId", "tagId", "starred", "search", "plan", "week", "overduePlan", "urgent", "dueFrom", "dueBefore", "reminderFrom", "reminderBefore", "completedFrom", "completedBefore"]
+    private static func tasks(query: [String: String], store: WorkStore, firstWeekday: Int, cycle: WorkCycle?) throws -> [WorkTask] {
+        let allowed: Set<String> = ["status", "projectId", "tagId", "starred", "search", "plan", "week", "cycle", "overduePlan", "urgent", "dueFrom", "dueBefore", "reminderFrom", "reminderBefore", "completedFrom", "completedBefore"]
         guard Set(query.keys).isSubset(of: allowed) else { throw invalid("Unknown task query parameter.") }
+        let now = Date()
         var result = store.data.tasks
         if let status = query["status"] {
             guard ["all", "open", "completed"].contains(status) else { throw invalid("status must be all, open, or completed.") }
@@ -218,29 +221,31 @@ enum LocalAPIWorkRoutes {
         for key in ["overduePlan", "urgent"] {
             if let value = query[key] {
                 guard ["true", "false"].contains(value) else { throw invalid("\(key) must be true or false.") }
-                let now = Date()
                 result = result.filter { task in
                     let matches: Bool
-                    if key == "overduePlan" { matches = task.isPlanOverdue(relativeTo: now, firstWeekday: firstWeekday) }
+                    if key == "overduePlan" { matches = task.isPlanOverdue(relativeTo: now, firstWeekday: firstWeekday, cycle: cycle) }
                     else { matches = task.completedAt == nil && [task.dueAt, task.reminderAt].compactMap { $0 }.contains { $0 <= now } }
                     return matches == (value == "true")
                 }
             }
         }
+        for field in ["week", "cycle"] where query[field] != nil && query["plan"] != field {
+            throw invalid("\(field) is only valid with plan=\(field).")
+        }
         if let plan = query["plan"] {
             let filter: TaskPlanFilter
             switch plan {
-            case "thisWeek": filter = .thisWeek
-            case "nextWeek": filter = .nextWeek
+            case "thisWeek", "thisCycle": filter = .thisWeek
+            case "nextWeek", "nextCycle": filter = .nextWeek
             case "unscheduled": filter = .unscheduled
-            case "week":
-                guard let value = query["week"] else { throw invalid("plan=week requires week as an ISO 8601 date-time.") }
-                filter = .week(try LocalAPIJSON.date(value, field: "week"))
-            default: throw invalid("plan must be thisWeek, nextWeek, week, or unscheduled.")
+            case "week", "cycle":
+                guard let value = query[plan] else { throw invalid("plan=\(plan) requires \(plan) as an ISO 8601 date-time.") }
+                filter = .week(try LocalAPIJSON.date(value, field: plan))
+            default: throw invalid("plan must be thisWeek, nextWeek, week, thisCycle, nextCycle, cycle, or unscheduled.")
             }
-            if query["week"] != nil, plan != "week" { throw invalid("week is only valid with plan=week.") }
-            result = result.filter(filter.predicate(firstWeekday: firstWeekday))
-        } else if query["week"] != nil { throw invalid("week requires plan=week.") }
+            let planCycle = ["thisCycle", "nextCycle", "cycle"].contains(plan) ? cycle : nil
+            result = result.filter(filter.predicate(relativeTo: now, firstWeekday: firstWeekday, cycle: planCycle))
+        }
         for (prefix, keyPath) in [("due", \WorkTask.dueAt), ("reminder", \WorkTask.reminderAt), ("completed", \WorkTask.completedAt)] {
             let from = try query[prefix + "From"].map { try LocalAPIJSON.date($0, field: prefix + "From") }
             let before = try query[prefix + "Before"].map { try LocalAPIJSON.date($0, field: prefix + "Before") }
@@ -367,30 +372,36 @@ enum LocalAPIWorkRoutes {
         return nil
     }
 
-    private static func planned(_ task: WorkTask, plan: String, date: Date?, reference: Date, firstWeekday: Int, store: WorkStore) throws -> WorkTask {
+    private static func planned(_ task: WorkTask, plan: String, date: Date?, reference: Date, firstWeekday: Int,
+                                cycle: WorkCycle?, store: WorkStore) throws -> WorkTask {
         guard task.completedAt == nil else { throw conflict("Reopen a completed task before changing its plan.") }
         let candidate: WorkTask
-        if ["day", "week"].contains(plan) {
-            guard let date else { throw invalid("day and week planning require date as an ISO 8601 date-time.") }
-            if plan == "week" { candidate = try TaskPlanDrop.applying(.week(date), to: task, relativeTo: reference, firstWeekday: firstWeekday) }
-            else {
+        if ["day", "week", "cycle"].contains(plan) {
+            guard let date else { throw invalid("day, week, and cycle planning require date as an ISO 8601 date-time.") }
+            if plan != "day" {
+                candidate = try TaskPlanDrop.applying(.week(date), to: task, relativeTo: reference,
+                                                     firstWeekday: firstWeekday, cycle: plan == "cycle" ? cycle : nil)
+            } else {
                 var updated = task
                 updated.plannedAt = Calendar.current.startOfDay(for: date)
                 updated.planGranularity = .day
                 candidate = updated
             }
         } else {
-            guard date == nil else { throw invalid("date is only accepted for day or week planning.") }
+            guard date == nil else { throw invalid("date is only accepted for day, week, or cycle planning.") }
             switch plan {
             case "thisWeek": candidate = try TaskPlanDrop.applying(.thisWeek, to: task, relativeTo: reference, firstWeekday: firstWeekday)
             case "nextWeek": candidate = try TaskPlanDrop.applying(.nextWeek, to: task, relativeTo: reference, firstWeekday: firstWeekday)
+            case "thisCycle", "nextCycle":
+                candidate = try TaskPlanDrop.applying(plan == "thisCycle" ? .thisWeek : .nextWeek, to: task, relativeTo: reference,
+                                                     firstWeekday: firstWeekday, cycle: cycle)
             case "weekAfterNext":
                 var updated = task
                 updated.plannedAt = TaskPlanning.weekDate(offset: 2, relativeTo: reference, firstWeekday: firstWeekday)
                 updated.planGranularity = .week
                 candidate = updated
             case "unscheduled": candidate = try TaskPlanDrop.applying(.unscheduled, to: task, relativeTo: reference, firstWeekday: firstWeekday)
-            default: throw invalid("plan must be thisWeek, nextWeek, weekAfterNext, week, day, or unscheduled.")
+            default: throw invalid("plan must be thisWeek, nextWeek, weekAfterNext, week, thisCycle, nextCycle, cycle, day, or unscheduled.")
             }
         }
         try store.validateTask(candidate)

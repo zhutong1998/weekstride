@@ -104,10 +104,10 @@ final class LocalAPIServer {
             if request.head.method == "GET", ["/v1", "/v1/capabilities"].contains(components.path), query.isEmpty {
                 return try .json(LocalAPICapabilities())
             }
-            let firstWeekday = defaults.object(forKey: "weekStart") == nil ? 5 : defaults.integer(forKey: "weekStart")
             if let response = try LocalAPISettingsRoutes.respond(to: request, defaults: defaults, services: services, store: store) { return response }
             if let response = try LocalAPIFileRoutes.respond(to: request, store: store) { return response }
-            if let response = try LocalAPIWorkRoutes.respond(to: request, store: store, firstWeekday: firstWeekday) { return response }
+            let cycle = AppWorkCycle.make(defaults: defaults)
+            if let response = try LocalAPIWorkRoutes.respond(to: request, store: store, firstWeekday: cycle.firstWeekday, cycle: cycle) { return response }
             if request.head.method == "POST" {
                 guard query.isEmpty else { throw LocalAPIHTTPError(status: 400, message: "不支持此查询参数。") }
                 if path.count == 5, path[1] == "v1", path[2] == "tasks", path[4] == "complete", let id = UUID(uuidString: path[3]) {

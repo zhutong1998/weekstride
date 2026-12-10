@@ -51,4 +51,34 @@ final class TaskAttachmentDropTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("store/attachments").path).isEmpty)
     }
+
+    @MainActor func testSavingDraftAndAttachmentsCommitsAllOrNothing() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("WeekStrideDraftFiles-\(UUID())")
+        defer { try? files.removeItem(at: directory) }
+        let store = try WorkStore(directory: directory.appendingPathComponent("store"))
+        let retained = WorkTask(title: "Existing task")
+        try store.saveTask(retained)
+        let before = store.data
+        let attachments = store.directory.appendingPathComponent("attachments")
+        let originals = [directory.appendingPathComponent("初始文件.txt"), directory.appendingPathComponent("Release checklist.txt")]
+        for original in originals { try Data(original.lastPathComponent.utf8).write(to: original) }
+
+        let draft = WorkTask(title: "New task", details: "Draft details", subtasks: [Subtask(title: "Verify")])
+        XCTAssertThrowsError(try store.saveTask(draft, importingAttachmentsFrom: [originals[0], directory]))
+        XCTAssertThrowsError(try store.saveTask(WorkTask(title: " "), importingAttachmentsFrom: originals))
+        XCTAssertEqual(store.data, before)
+        XCTAssertEqual(try WorkStore(directory: store.directory).data, before)
+        XCTAssertTrue(try files.contentsOfDirectory(atPath: attachments.path).isEmpty)
+
+        try store.saveTask(draft, importingAttachmentsFrom: originals)
+        let saved = try XCTUnwrap(WorkStore(directory: store.directory).data.tasks.first { $0.id == draft.id })
+        XCTAssertEqual(saved.details, draft.details)
+        XCTAssertEqual(saved.subtasks, draft.subtasks)
+        XCTAssertEqual(saved.attachments.map(\.name), originals.map(\.lastPathComponent))
+        for (attachment, original) in zip(saved.attachments, originals) {
+            XCTAssertEqual(try Data(contentsOf: store.attachmentURL(attachment)), try Data(contentsOf: original))
+        }
+        XCTAssertEqual(store.data.tasks.first { $0.id == retained.id }, before.tasks.first)
+    }
 }
