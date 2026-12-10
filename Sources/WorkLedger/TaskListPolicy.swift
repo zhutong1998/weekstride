@@ -58,16 +58,44 @@ enum TaskListPolicy {
             + groups.filter { $0.filter != .thisWeek }.map { ($0.filter, $0.tasks.count) }
     }
 
+    static func planningYear(of task: WorkTask, calendar: Calendar = .current) -> Int {
+        calendar.component(.year, from: task.completedAt ?? task.plannedAt ?? task.createdAt)
+    }
+
+    static func planningYearCounts(pending: [WorkTask], completed: [WorkTask], relativeTo today: Date,
+                                   calendar: Calendar = .current) -> [Int: Int] {
+        var counts = [calendar.component(.year, from: today): 0]
+        for task in pending {
+            counts[planningYear(of: task, calendar: calendar), default: 0] += 1
+        }
+        for task in completed {
+            let year = planningYear(of: task, calendar: calendar)
+            if counts[year] == nil { counts[year] = 0 }
+        }
+        return counts
+    }
+
     static func detailedPlanningTabs(pending: [WorkTask], completed: [WorkTask], cycle: WorkCycle,
                                      relativeTo today: Date, matching: Set<UUID>? = nil, selected: TaskPlanFilter = .thisWeek,
-                                     calendar: Calendar = .current) -> [(filter: TaskPlanFilter, count: Int)] {
+                                     year: Int? = nil, calendar: Calendar = .current) -> [(filter: TaskPlanFilter, count: Int)] {
+        func overlapsYear(_ range: DateInterval) -> Bool {
+            guard let year else { return true }
+            let firstYear = calendar.component(.year, from: range.start)
+            let lastYear = calendar.component(.year, from: range.end.addingTimeInterval(-1))
+            return firstYear <= year && year <= lastYear
+        }
+
         let current = cycle.range(containing: today, calendar: calendar)
-        var counts = [current.start: 0, current.end: 0]
+        let includesCurrent = overlapsYear(current)
+        var counts: [Date: Int] = [:]
+        if includesCurrent { counts[current.start] = 0 }
+        if overlapsYear(cycle.range(containing: current.end, calendar: calendar)) { counts[current.end] = 0 }
         var startByDate: [Date: Date] = [:]
         var total = 0
         var unscheduled: Int?
 
         func include(_ task: WorkTask, date: Date?, isPending: Bool) {
+            if let year, planningYear(of: task, calendar: calendar) != year { return }
             let count = isPending && (matching?.contains(task.id) ?? true) ? 1 : 0
             total += count
             guard let date else {
@@ -79,14 +107,14 @@ enum TaskListPolicy {
             startByDate[day] = start
             counts[start, default: 0] += count
             // Keep overdue unfinished work visible in the active cycle too.
-            if start < current.start { counts[current.start, default: 0] += count }
+            if includesCurrent && start < current.start { counts[current.start, default: 0] += count }
         }
 
         for task in pending { include(task, date: task.plannedAt, isPending: true) }
         for task in completed { include(task, date: task.completedAt, isPending: false) }
         if case .week(let date) = selected {
-            let start = cycle.range(containing: date, calendar: calendar).start
-            if counts[start] == nil { counts[start] = 0 }
+            let range = cycle.range(containing: date, calendar: calendar)
+            if counts[range.start] == nil, overlapsYear(range) { counts[range.start] = 0 }
         } else if selected == .unscheduled, unscheduled == nil {
             unscheduled = 0
         }

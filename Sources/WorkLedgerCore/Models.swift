@@ -152,24 +152,29 @@ public enum TaskPlanFilter: Codable, Hashable, Identifiable {
     }
 
     public static func grouped(for tasks: [WorkTask], relativeTo date: Date = Date(), firstWeekday: Int,
-                               calendar: Calendar = .current, cycle: WorkCycle? = nil) -> [(filter: Self, tasks: [WorkTask])] {
+                               calendar: Calendar = .current, cycle: WorkCycle? = nil,
+                               includeOverdueInCurrent: Bool = true) -> [(filter: Self, tasks: [WorkTask])] {
+        let current = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         let thisWeek = Self.thisWeek.predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         let nextWeek = Self.nextWeek.predicate(relativeTo: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle)
         var weekForDate: [Date: Self] = [:]
         let groups = Dictionary(grouping: tasks) { task -> Self in
-            if thisWeek(task) { return .thisWeek }
+            if includeOverdueInCurrent && thisWeek(task) { return .thisWeek }
             if nextWeek(task) { return .nextWeek }
             guard let date = task.completedAt ?? task.plannedAt else { return .unscheduled }
             if let filter = weekForDate[date] { return filter }
-            let filter = Self.week(WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).start)
+            let start = WorkPeriod.range(containing: date, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle).start
+            let filter: Self = start == current.start ? .thisWeek : .week(start)
             weekForDate[date] = filter
             return filter
         }
         let weeks = groups.keys.compactMap { filter -> Date? in
             if case .week(let start) = filter { return start }
             return nil
-        }.sorted().map(Self.week)
-        return ([.thisWeek, .nextWeek] + weeks + [.unscheduled]).compactMap { filter in
+        }.sorted()
+        let past = includeOverdueInCurrent ? 0 : weeks.prefix { $0 < current.start }.count
+        let ordered = weeks.prefix(past).map(Self.week) + [.thisWeek, .nextWeek] + weeks.dropFirst(past).map(Self.week)
+        return (ordered + [.unscheduled]).compactMap { filter in
             groups[filter].map { (filter, $0) }
         }
     }

@@ -15,6 +15,8 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(AppLocalization.bundle(for: "en").bundleURL.lastPathComponent, "en.lproj")
         withAppLanguage("en") { XCTAssertEqual(AppWorkCycle.currentTasksTitle, "This period") }
         withAppLanguage("zh-Hans") { XCTAssertEqual(AppWorkCycle.currentTasksTitle, "本期任务") }
+        XCTAssertEqual(AppLocalization.string("本年度", languageIdentifier: "en"), "This year")
+        XCTAssertEqual(AppLocalization.string("本年度", languageIdentifier: "zh-Hans"), "本年度")
         XCTAssertEqual(AppLocalization.string("共 \(3) 项任务", languageIdentifier: "en"), "3 tasks")
         XCTAssertEqual(AppLocalization.string("共 \(3) 项任务", languageIdentifier: "zh-Hans"), "共 3 项任务")
     }
@@ -47,6 +49,17 @@ final class LocalizationTests: XCTestCase {
             XCTAssertEqual(TaskDetailsMode.allCases.map(\.title), ["Full details", "Titles only"])
         }
         withAppLanguage("zh-Hans") { XCTAssertEqual(TaskColumnMode.two.title, "每行两个") }
+    }
+
+    func testCycleTabDateStylesUseMonthAndDayAcrossCalendarYears() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let locale = Locale(identifier: "en_US")
+        let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 29))!
+        let end = calendar.date(from: DateComponents(year: 2027, month: 1, day: 5))!
+        let range = DateInterval(start: start, end: end)
+        XCTAssertEqual(CycleTabDateStyle.allCases.map { $0.label(for: range, locale: locale, calendar: calendar) },
+                       ["12/29–1/4", "12/29", "1/4"])
     }
 
     func testAllSettingsChoiceTitlesResolveToEnglish() {

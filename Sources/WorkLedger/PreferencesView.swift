@@ -10,6 +10,7 @@ struct PreferencesView: View {
     @AppStorage(AppWorkCycle.anchorKey) private var workCycleAnchor = 0.0
     @AppStorage(AppWorkCycle.unitKey) private var workCycleUnit = AppWorkCycle.daysUnit
     @AppStorage(CycleTabStyle.defaultsKey) private var cycleTabStyle: CycleTabStyle = .compact
+    @AppStorage(CycleTabDateStyle.defaultsKey) private var cycleTabDateStyle: CycleTabDateStyle = .range
     @AppStorage("taskListEffect") private var listEffect: TaskListEffect = .slide
     @AppStorage("reverseTabSwipe") private var reverseTabSwipe = false
     @AppStorage("appAppearance") private var appearance: AppAppearance = .system
@@ -226,6 +227,10 @@ struct PreferencesView: View {
                 Picker(L("周期标签"), selection: $cycleTabStyle) {
                     ForEach(CycleTabStyle.allCases) { item in Text(item.title).tag(item) }
                 }.id("cycleTabStyle.\(language.localeIdentifier)")
+                Picker(L("周期日期"), selection: $cycleTabDateStyle) {
+                    ForEach(CycleTabDateStyle.allCases) { item in Text(item.title).tag(item) }
+                }.id("cycleTabDateStyle.\(language.localeIdentifier)")
+                    .disabled(cycleTabStyle != .detailed)
                 Text(L("各项目可单独记住显示方式。空间不足或字体较大时会减少列数，保持任务可读。"))
                     .appFont(.caption).foregroundStyle(.secondary)
             }

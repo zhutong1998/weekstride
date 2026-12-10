@@ -106,7 +106,7 @@ Drop a task onto a period tab to reschedule it. Moving a task or changing its pl
 Choose a tab layout from the display menu in the task toolbar:
 
 - **Compact** wraps tabs onto additional rows. Swipe left or right over the task list with two fingers, or scroll horizontally with a supported mouse, to switch tabs.
-- **Detailed** places applicable past and future date ranges, the current cycle, and the next cycle in a single chronological row after **All**. Scroll the row with a trackpad or a mouse's horizontal wheel, or move the pointer to either edge to reveal more tabs.
+- **Detailed** displays the selected year's cycles in one chronological row. The year menu starts at the current year and shows the number of unfinished tasks. Date labels use month and day. In the display menu, choose the full range, start date, or end date. Scroll the row horizontally or move the pointer to either edge to reveal more tabs.
 
 To reverse tab navigation, enable **Reverse horizontal swipe direction** in **Settings → Appearance & motion → List transitions**. The preference is saved and takes effect immediately for trackpad swipes and horizontal mouse scrolling.
 

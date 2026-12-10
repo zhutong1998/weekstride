@@ -186,6 +186,7 @@ enum LocalAPIHelp {
             <li><code>workCycleDays</code>: integer 1 to 365; default 7. Sets the length in <code>days</code> mode.</li>
             <li><code>workCycleAnchor</code>: Unix timestamp in seconds for fixed-day cycles. Values of 14, 21, and 28 days align the anchor's week to <code>weekStart</code>. Other custom lengths begin on its local date. Zero seeds the anchor from the current week's start.</li>
             <li><code>cycleTabStyle</code>: <code>compact</code> (default) or <code>detailed</code>.</li>
+            <li><code>cycleTabDateStyle</code>: <code>range</code> (default), <code>start</code>, or <code>end</code> for dates on detailed cycle tabs.</li>
             <li><code>appAppearance</code>: <code>system|light|dark</code>; <code>appTextSize</code>: <code>small|standard|large|extraLarge</code>.</li>
             <li><code>appLanguage</code>: <code>system|zh-Hans|en</code>; <code>appTimeFormat</code>: string <code>system|12|24</code>.</li>
             <li><code>taskColumns</code>: <code>one|two|three|automatic</code>; <code>taskDetails</code>: <code>expanded|titles</code>.</li>

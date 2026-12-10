@@ -13,6 +13,7 @@ enum LocalAPISettingsRoutes {
          "taskDetails": Set(TaskDetailsMode.allCases.map(\.rawValue)),
          AppWorkCycle.unitKey: [AppWorkCycle.daysUnit, AppWorkCycle.monthUnit],
          CycleTabStyle.defaultsKey: Set(CycleTabStyle.allCases.map(\.rawValue)),
+         CycleTabDateStyle.defaultsKey: Set(CycleTabDateStyle.allCases.map(\.rawValue)),
          "taskListEffect": Set(TaskListEffect.allCases.map(\.rawValue))]
     }
 
@@ -191,6 +192,7 @@ enum LocalAPISettingsRoutes {
         let workCycleAnchor: Double
         let workCycleUnit: String
         let cycleTabStyle: String
+        let cycleTabDateStyle: String
         let appAppearance: String
         let appTextSize: String
         let appLanguage: String
@@ -209,6 +211,7 @@ enum LocalAPISettingsRoutes {
             workCycleDays = cycle.lengthDays
             workCycleUnit = cycle.isCalendarMonth ? AppWorkCycle.monthUnit : AppWorkCycle.daysUnit
             cycleTabStyle = (CycleTabStyle(rawValue: defaults.string(forKey: CycleTabStyle.defaultsKey) ?? "") ?? .compact).rawValue
+            cycleTabDateStyle = (CycleTabDateStyle(rawValue: defaults.string(forKey: CycleTabDateStyle.defaultsKey) ?? "") ?? .range).rawValue
             let anchor = defaults.double(forKey: AppWorkCycle.anchorKey)
             workCycleAnchor = AppWorkCycle.validAnchor(anchor) ? anchor : 0
             appAppearance = (AppAppearance(rawValue: defaults.string(forKey: "appAppearance") ?? "") ?? .system).rawValue

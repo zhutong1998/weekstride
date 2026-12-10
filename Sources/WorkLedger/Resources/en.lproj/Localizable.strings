@@ -649,6 +649,14 @@
 "原计划时间已经过去，未完成任务归入本周期继续处理" = "The planned date has passed. This task is carried into the current cycle.";
 
 "周期标签" = "Cycle tabs";
+"周期日期" = "Cycle dates";
+"开始–结束" = "Start–end";
+"只显示开始" = "Start date only";
+"只显示结束" = "End date only";
+"年份" = "Year";
+"本年度" = "This year";
+"%@年" = "%@";
+"%lld 项未完成任务" = "%lld unfinished tasks";
 "简约" = "Compact";
 "明细" = "Detailed";
 "四周" = "Four weeks";

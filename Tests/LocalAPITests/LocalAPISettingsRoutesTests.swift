@@ -44,6 +44,7 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
             XCTAssertEqual(settings["workCycleAnchor"] as? Double, 0)
             XCTAssertEqual(settings["workCycleUnit"] as? String, "days")
             XCTAssertEqual(settings["cycleTabStyle"] as? String, "compact")
+            XCTAssertEqual(settings["cycleTabDateStyle"] as? String, "range")
             for (key, value) in ["appAppearance": "system", "appTextSize": "standard", "appLanguage": "system",
                                  "appTimeFormat": "system", "taskColumns": "one", "taskDetails": "expanded", "taskListEffect": "slide"] {
                 XCTAssertEqual(settings[key] as? String, value)
@@ -127,9 +128,10 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
             XCTAssertEqual(fixed["workCycleDays"] as? Int, 28)
             XCTAssertTrue(AppWorkCycle.make(defaults: defaults).alignsToWeekStart)
 
-            let monthly = try object(request(method: "PATCH", body: #"{"workCycleUnit":"month","cycleTabStyle":"detailed"}"#), defaults: defaults, store: store)
+            let monthly = try object(request(method: "PATCH", body: #"{"workCycleUnit":"month","cycleTabStyle":"detailed","cycleTabDateStyle":"end"}"#), defaults: defaults, store: store)
             XCTAssertEqual(monthly["workCycleUnit"] as? String, "month")
             XCTAssertEqual(monthly["cycleTabStyle"] as? String, "detailed")
+            XCTAssertEqual(monthly["cycleTabDateStyle"] as? String, "end")
             let month = AppWorkCycle.make(defaults: defaults)
             XCTAssertTrue(month.isCalendarMonth)
             XCTAssertFalse(month.isWeekly)
@@ -139,6 +141,7 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
             XCTAssertEqual(restored["workCycleDays"] as? Int, 28)
             XCTAssertEqual(restored["workCycleAnchor"] as? Double, 1_800_000_000)
             XCTAssertEqual(restored["cycleTabStyle"] as? String, "detailed")
+            XCTAssertEqual(restored["cycleTabDateStyle"] as? String, "end")
         }
     }
 
@@ -159,7 +162,7 @@ final class LocalAPISettingsRoutesTests: XCTestCase {
                            #"{"workCycleDays":0,"weekStart":2}"#, #"{"workCycleDays":366}"#, #"{"workCycleDays":true}"#,
                            #"{"workCycleAnchor":true}"#, #"{"workCycleAnchor":null}"#, #"{"workCycleAnchor":1e100}"#,
                            #"{"workCycleUnit":"calendar","cycleTabStyle":"detailed"}"#, #"{"workCycleUnit":null}"#,
-                           #"{"cycleTabStyle":"expanded"}"#]
+                           #"{"cycleTabStyle":"expanded"}"#, #"{"cycleTabDateStyle":"middle","cycleTabStyle":"detailed"}"#]
             for body in invalid {
                 reject(request(method: "PATCH", body: body), defaults: defaults, store: store)
                 XCTAssertEqual(defaults.dictionaryRepresentation() as NSDictionary, before as NSDictionary, body)

@@ -560,7 +560,8 @@ private struct Page: Codable, Equatable {
     let weeklyCycle: Bool
 
     init(_ presentation: HTMLTaskPresentation) {
-        key = "\(presentation.page.scope.planFilterPreferenceKey):\(presentation.page.filter)"
+        let page = presentation.page
+        key = "\(page.scope.planFilterPreferenceKey):\(page.filter):\(page.planningYear.map(String.init) ?? "")"
         switch presentation.slide {
         case .vertical(let forward): (axis, direction) = ("Y", forward ? 1 : -1)
         case .horizontal(let forward): (axis, direction) = ("X", forward ? 1 : -1)

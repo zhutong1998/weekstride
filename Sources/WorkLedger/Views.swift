@@ -151,7 +151,8 @@ enum TaskListRow: Identifiable {
     }
 
     static func rows(for tasks: [WorkTask], projects: [Project], scope: SidebarItem, filter: TaskPlanFilter,
-                     relativeTo today: Date, firstWeekday: Int, draft: WorkTask? = nil, cycle: WorkCycle? = nil) -> [Self] {
+                     relativeTo today: Date, firstWeekday: Int, draft: WorkTask? = nil, cycle: WorkCycle? = nil,
+                     includeOverdueInCurrent: Bool = true) -> [Self] {
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func cards(_ tasks: [WorkTask]) -> [Self] {
             tasks.map { task in .task(task, task.projectID.flatMap { projectsByID[$0] }) }
@@ -171,7 +172,8 @@ enum TaskListRow: Identifiable {
                     [.project(project, tasks.count, section)] + cards(tasks)
                 }
             }
-            return TaskPlanFilter.grouped(for: tasks, relativeTo: today, firstWeekday: firstWeekday, cycle: cycle).flatMap { week, tasks -> [Self] in
+            return TaskPlanFilter.grouped(for: tasks, relativeTo: today, firstWeekday: firstWeekday, cycle: cycle,
+                                          includeOverdueInCurrent: includeOverdueInCurrent).flatMap { week, tasks -> [Self] in
                 var rows: [Self] = filter == .all ? [.week(week, tasks.count, section)] : []
                 for (project, values) in groups(tasks) {
                     if project.map({ scope == .project($0.id) }) != true {
@@ -211,6 +213,7 @@ struct RootView: View {
     @AppStorage(AppWorkCycle.anchorKey) private var workCycleAnchor = 0.0
     @AppStorage(AppWorkCycle.unitKey) private var workCycleUnit = AppWorkCycle.daysUnit
     @AppStorage(CycleTabStyle.defaultsKey) private var cycleTabStyle: CycleTabStyle = .compact
+    @AppStorage(CycleTabDateStyle.defaultsKey) private var cycleTabDateStyle: CycleTabDateStyle = .range
     @AppStorage("taskListEffect") private var listEffect: TaskListEffect = .slide
     @AppStorage("reverseTabSwipe") private var reverseTabSwipe = false
     @AppStorage("taskColumns") private var defaultColumns: TaskColumnMode = .one
@@ -242,6 +245,7 @@ struct RootView: View {
     @State private var centeredListRevealID: UUID?
     @State private var operationNotice: TaskOperationNotice?
     @State private var planningToday = Calendar.current.startOfDay(for: Date())
+    @State private var selectedPlanningYear: Int?
     @State private var planFilter: TaskPlanFilter = .thisWeek
     @State private var listUpdateTask: Task<Void, Never>?
     @State private var pendingListStructure: TaskListStructure?
@@ -297,12 +301,23 @@ struct RootView: View {
     }
 
     private var listPageID: TaskListPageID {
-        TaskListPageID(scope: selection ?? .all, filter: planFilter)
+        let scope = selection ?? .all
+        return TaskListPageID(scope: scope, filter: planFilter, planningYear: usesPlanningYear(in: scope) ? planningYear : nil)
     }
 
-    private func setListLocation(_ scope: SidebarItem?, filter: TaskPlanFilter) {
-        guard TaskListPageID(scope: scope ?? .all, filter: filter) != listPageID else { return }
-        let destination = TaskViewContext(scope: scope ?? .all, filter: filter, search: "")
+    private var currentPlanningYear: Int { Calendar.current.component(.year, from: planningToday) }
+    private var planningYear: Int { selectedPlanningYear ?? currentPlanningYear }
+
+    private func usesPlanningYear(in scope: SidebarItem) -> Bool {
+        cycleTabStyle == .detailed && scope != .thisWeek && scope != .completed && !TaskListPolicy.isTimeSensitive(scope)
+    }
+
+    private func setListLocation(_ scope: SidebarItem?, filter requestedFilter: TaskPlanFilter, year requestedYear: Int? = nil) {
+        let item = scope ?? .all
+        let year = usesPlanningYear(in: item) ? (requestedYear ?? planningYear) : nil
+        let filter = filterInPlanningYear(requestedFilter, year: year)
+        guard TaskListPageID(scope: item, filter: filter, planningYear: year) != listPageID else { return }
+        let destination = TaskViewContext(scope: item, filter: filter, search: "", planningYear: year)
         let setting = scope == selection ? displaySetting : TaskDisplayPreferences().setting(
             for: (scope ?? .all).planFilterPreferenceKey, defaultColumns: defaultColumns, defaultDetails: defaultDetails)
         let filterOrder = cycleTabStyle == .detailed && listPageID.scope == destination.scope ? detailedCycleTabs.map(\.filter) : []
@@ -317,6 +332,7 @@ struct RootView: View {
             displaySetting = setting
             selection = scope
             planFilter = filter
+            if let year { selectedPlanningYear = year == currentPlanningYear ? nil : year }
             completedSectionExpanded = false
         }
     }
@@ -328,6 +344,23 @@ struct RootView: View {
         if start == current.start { return .thisWeek }
         if start == current.end { return .nextWeek }
         return .week(start)
+    }
+
+    private func filterInPlanningYear(_ filter: TaskPlanFilter, year: Int?) -> TaskPlanFilter {
+        guard let year, let range = planningTabRange(filter),
+              let yearRange = planningYearInterval(year) else { return filter }
+        return range.start < yearRange.end && yearRange.start < range.end ? filter : .all
+    }
+
+    private func planningYearInterval(_ year: Int) -> DateInterval? {
+        let calendar = Calendar.current
+        return calendar.date(from: DateComponents(year: year, month: 1, day: 1))
+            .flatMap { calendar.dateInterval(of: .year, for: $0) }
+    }
+
+    private func dateInViewedYear(_ date: Date) -> Date {
+        guard let year = listPageID.planningYear, let range = planningYearInterval(year) else { return date }
+        return min(max(date, range.start), Calendar.current.startOfDay(for: range.end.addingTimeInterval(-1)))
     }
 
     private var planningTasks: [WorkTask] {
@@ -358,7 +391,9 @@ struct RootView: View {
     }
 
     private var visibleTasks: [WorkTask] {
-        TaskListPolicy.visibleTasks(tasks(in: selection ?? .all) + completedTasks, projects: listStructure.projects, tags: listStructure.tags,
+        let tasks = tasks(in: selection ?? .all) + completedTasks
+        let scoped = listPageID.planningYear.map { year in tasks.filter { TaskListPolicy.planningYear(of: $0) == year } } ?? tasks
+        return TaskListPolicy.visibleTasks(scoped, projects: listStructure.projects, tags: listStructure.tags,
                                     scope: selection ?? .all, filter: planFilter, search: "",
                                     relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
             .filter { listStructure.matchingTaskIDs?.contains($0.id) ?? true }
@@ -377,7 +412,8 @@ struct RootView: View {
 
     private func taskRows(for tasks: [WorkTask]) -> [TaskListRow] {
         TaskListRow.rows(for: tasks, projects: listStructure.projects, scope: selection ?? .all, filter: planFilter,
-                         relativeTo: planningToday, firstWeekday: weekStart, draft: visibleDraft, cycle: workCycle)
+                         relativeTo: planningToday, firstWeekday: weekStart, draft: visibleDraft, cycle: workCycle,
+                         includeOverdueInCurrent: listPageID.planningYear == nil || planFilter != .all)
     }
 
     private var title: String {
@@ -583,10 +619,8 @@ struct RootView: View {
             let next = TaskListStructure(data: store.data, search: query)
             if listStructure != next { listStructure = next }
         }
-        .onChange(of: workCycle, initial: true) { _, _ in
-            let next = validPlanFilter(planFilter)
-            if planFilter != next { listSlide = nil; planFilter = next }
-        }
+        .onChange(of: workCycle, initial: true) { _, _ in normalizeCurrentPlanFilter() }
+        .onChange(of: cycleTabStyle) { _, _ in normalizeCurrentPlanFilter(); listSlide = nil }
         .onReceive(store.$errorMessage.removeDuplicates()) { message in
             if storeError != message { storeError = message }
         }
@@ -720,14 +754,21 @@ struct RootView: View {
         if draftTask == nil {
             let plannedAt: Date?
             switch planFilter {
-            case .all, .thisWeek: plannedAt = planningToday
+            case .all:
+                if let year = listPageID.planningYear, year != currentPlanningYear {
+                    plannedAt = planningYearInterval(year)?.start ?? planningToday
+                } else {
+                    plannedAt = planningToday
+                }
+            case .thisWeek: plannedAt = planningToday
             case .nextWeek: plannedAt = workCycle.date(offset: 1, relativeTo: planningToday)
             case .week(let date): plannedAt = date
             case .unscheduled: plannedAt = nil
             }
             let tagIDs: [UUID]
             if case .tag(let id) = selection { tagIDs = [id] } else { tagIDs = [] }
-            draftTask = WorkTask(projectID: selectedProjectID, title: "", plannedAt: plannedAt, planGranularity: plannedAt == nil ? nil : .week,
+            draftTask = WorkTask(projectID: selectedProjectID, title: "", plannedAt: plannedAt.map(dateInViewedYear),
+                                 planGranularity: plannedAt == nil ? nil : .week,
                                  tagIDs: tagIDs, isStarred: selection == .starred)
         }
         let destination: SidebarItem
@@ -760,10 +801,14 @@ struct RootView: View {
     }
 
     private func refreshPlanningDay() {
-        let filter = validPlanFilter(planFilter)
-        if planFilter != filter { listSlide = nil; planFilter = filter }
         let today = Calendar.current.startOfDay(for: Date())
         if today != planningToday { planningToday = today }
+        normalizeCurrentPlanFilter()
+    }
+
+    private func normalizeCurrentPlanFilter() {
+        let filter = filterInPlanningYear(validPlanFilter(planFilter), year: listPageID.planningYear)
+        if planFilter != filter { listSlide = nil; planFilter = filter }
     }
 
     private func tagSidebarRow(_ tag: TaskTag, counts: TaskListPolicy.Counts) -> some View {
@@ -1287,7 +1332,8 @@ struct RootView: View {
 
     private var currentContext: TaskViewContext {
         TaskViewContext(scope: selection ?? .all, filter: planFilter, search: search,
-                        history: TaskHistoryContext(range: historyRange, weekAnchor: weekAnchor, customStart: customStart, customEnd: customEnd))
+                        history: TaskHistoryContext(range: historyRange, weekAnchor: weekAnchor, customStart: customStart, customEnd: customEnd),
+                        planningYear: listPageID.planningYear)
     }
 
     private func finishCurrentEdits() -> Bool {
@@ -1306,7 +1352,8 @@ struct RootView: View {
                         setListLocation(.completed, filter: .all)
                     } else {
                         setListLocation(task.projectID.map(SidebarItem.project) ?? .all,
-                                        filter: TaskPlanFilter(task: task, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle))
+                                        filter: TaskPlanFilter(task: task, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
+                                        year: TaskListPolicy.planningYear(of: task))
                     }
                 }
                 revealTask(id, animatedScroll: false)
@@ -1321,10 +1368,11 @@ struct RootView: View {
         operationNotice = nil; highlightedTaskID = nil; taskReveal = nil
     }
 
-    @discardableResult private func applyContext(_ context: TaskViewContext) -> Bool {
+    @discardableResult private func applyContext(_ context: TaskViewContext, year: Int? = nil) -> Bool {
         guard finishCurrentEdits() else { return false }
         clearSearchFocus()
-        setListLocation(context.scope, filter: context.scope == .thisWeek ? .thisWeek : (TaskListPolicy.isTimeSensitive(context.scope) ? .all : validPlanFilter(context.filter)))
+        setListLocation(context.scope, filter: context.scope == .thisWeek ? .thisWeek : (TaskListPolicy.isTimeSensitive(context.scope) ? .all : validPlanFilter(context.filter)),
+                        year: year ?? context.planningYear)
         search = context.search
         if let history = context.history {
             historyRange = history.range
@@ -1348,9 +1396,10 @@ struct RootView: View {
 
     @discardableResult private func followTask(_ task: WorkTask, after action: TaskNavigation.Action, from origin: TaskViewContext) -> Bool {
         guard let destination = TaskNavigation.destination(for: task, after: action, from: origin, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
-              applyContext(destination) else { return false }
-        revealTask(task.id, animatedScroll: destination == origin)
-        return destination != origin
+              applyContext(destination, year: TaskListPolicy.planningYear(of: task)) else { return false }
+        let stayed = currentContext == origin
+        revealTask(task.id, animatedScroll: stayed)
+        return !stayed
     }
 
     private func handleTaskOperation(_ event: TaskOperationEvent, from origin: TaskViewContext) {
@@ -1391,13 +1440,14 @@ struct RootView: View {
         let origin = currentContext
         let previous = operationNotice
         guard let destination = TaskNavigation.destination(for: task, after: .open, from: origin, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle),
-              applyContext(destination) else { return }
-        revealTask(id, animatedScroll: destination == origin)
+              applyContext(destination, year: TaskListPolicy.planningYear(of: task)) else { return }
+        let stayed = currentContext == origin
+        revealTask(id, animatedScroll: stayed)
         if var notice = previous, notice.taskID == id {
-            if notice.origin == nil && destination != origin { notice.origin = origin }
+            if notice.origin == nil && !stayed { notice.origin = origin }
             operationNotice = notice
         } else {
-            operationNotice = TaskOperationNotice(taskID: id, title: task.title, message: L("已定位任务"), symbol: "scope", origin: destination == origin ? nil : origin)
+            operationNotice = TaskOperationNotice(taskID: id, title: task.title, message: L("已定位任务"), symbol: "scope", origin: stayed ? nil : origin)
         }
     }
 
@@ -1530,7 +1580,8 @@ struct RootView: View {
 
     private var detailedCycleTabs: [(filter: TaskPlanFilter, count: Int)] {
         TaskListPolicy.detailedPlanningTabs(pending: planningTasks, completed: completedTasks, cycle: workCycle,
-                                          relativeTo: planningToday, matching: listStructure.matchingTaskIDs, selected: planFilter)
+                                          relativeTo: planningToday, matching: listStructure.matchingTaskIDs, selected: planFilter,
+                                          year: listPageID.planningYear)
     }
 
     private var compactCycleTabs: [(filter: TaskPlanFilter, count: Int)] {
@@ -1540,11 +1591,26 @@ struct RootView: View {
 
     @ViewBuilder private func planningFilterControls(isDragging: Bool) -> some View {
         if cycleTabStyle == .detailed {
-            let tabs = detailedCycleTabs
+            let pending = planningTasks
+            let completed = completedTasks
+            let year = listPageID.planningYear
+            let tabs = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: completed, cycle: workCycle,
+                                                           relativeTo: planningToday, matching: listStructure.matchingTaskIDs,
+                                                           selected: planFilter, year: year)
             let visibleTabs = isDragging && !tabs.contains(where: { $0.filter == .unscheduled }) ? tabs + [(.unscheduled, 0)] : tabs
-            CycleTabStrip(selected: planFilter, scrollReset: selection ?? .all) {
-                HStack(spacing: 6) { planningTabButtons(visibleTabs.map(\.filter), counts: Dictionary(uniqueKeysWithValues: visibleTabs)) }
-                    .padding(.vertical, 2)
+            HStack(spacing: 10) {
+                CycleTabStrip(selected: planFilter,
+                              scrollReset: TaskListPageID(scope: selection ?? .all, filter: .all, planningYear: year)) {
+                    HStack(spacing: 6) {
+                        planningTabButtons(visibleTabs.map(\.filter), counts: Dictionary(uniqueKeysWithValues: visibleTabs),
+                                           showDates: year != nil)
+                    }.padding(.vertical, 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let year {
+                    planningYearMenu(year, counts: TaskListPolicy.planningYearCounts(pending: pending, completed: completed,
+                                                                                   relativeTo: planningToday), isDragging: isDragging)
+                }
             }
         } else {
             let tabs = compactCycleTabs
@@ -1560,16 +1626,43 @@ struct RootView: View {
         }
     }
 
-    private func planningTabButtons(_ filters: [TaskPlanFilter], counts: [TaskPlanFilter: Int]) -> some View {
+    private func planningYearMenu(_ year: Int, counts: [Int: Int], isDragging: Bool) -> some View {
+        let nextYear = planningTabRange(.nextWeek).map { Calendar.current.component(.year, from: $0.end.addingTimeInterval(-1)) }
+        let years = Set(counts.keys).union([year, nextYear ?? year]).sorted(by: >)
+        return PlanningYearPicker(years: years, counts: counts, currentYear: currentPlanningYear, selectedYear: year) { option in
+            guard option != year, finishCurrentEdits() else { return }
+            clearSearchFocus()
+            dismissNavigationFeedback()
+            setListLocation(selection, filter: .all, year: option)
+        }
+        .disabled(isDragging)
+    }
+
+    private func planningTabRange(_ filter: TaskPlanFilter) -> DateInterval? {
+        switch filter {
+        case .thisWeek: return workCycle.range(containing: planningToday)
+        case .nextWeek: return workCycle.range(containing: workCycle.range(containing: planningToday).end)
+        case .week(let date): return workCycle.range(containing: date)
+        case .all, .unscheduled: return nil
+        }
+    }
+
+    private func planningTabButtons(_ filters: [TaskPlanFilter], counts: [TaskPlanFilter: Int], showDates: Bool = false) -> some View {
         ForEach(filters) { filter in
-            planningFilterTab(filter, count: counts[filter] ?? 0)
+            planningFilterTab(filter, count: counts[filter] ?? 0, showDates: showDates)
                 .id(filter)
         }
     }
 
-    private func planningFilterTab(_ filter: TaskPlanFilter, count: Int) -> some View {
-        PlanningDropTab(title: planFilterTitle(filter), count: count, selected: planFilter == filter,
-                        action: { selectPlanFilter(filter) }, onDrop: { moveTask($0, toPlan: filter) })
+    private func planningFilterTab(_ filter: TaskPlanFilter, count: Int, showDates: Bool) -> some View {
+        let range = showDates ? planningTabRange(filter) : nil
+        let fullDate = range.map {
+            let dates = "\(dayText($0.start)) — \(dayText($0.end.addingTimeInterval(-1)))"
+            return filter == .thisWeek || filter == .nextWeek ? "\(planFilterTitle(filter)) · \(dates)" : dates
+        }
+        return PlanningDropTab(title: range.map { cycleTabDateStyle.label(for: $0, locale: language.locale) } ?? planFilterTitle(filter), fullTitle: fullDate,
+                               count: count, selected: planFilter == filter,
+                               action: { selectPlanFilter(filter) }, onDrop: { moveTask($0, toPlan: filter) })
             .accessibilityIdentifier("plan.\(filter)")
     }
 
@@ -1632,6 +1725,11 @@ struct RootView: View {
                 Picker(L("周期标签"), selection: $cycleTabStyle) {
                     ForEach(CycleTabStyle.allCases) { Text($0.title).tag($0) }
                 }
+                if cycleTabStyle == .detailed {
+                    Picker(L("周期日期"), selection: $cycleTabDateStyle) {
+                        ForEach(CycleTabDateStyle.allCases) { Text($0.title).tag($0) }
+                    }
+                }
                 Divider()
                 Button(L("使用设置中的默认显示方式")) {
                     guard finishCurrentEdits() else { return }
@@ -1685,7 +1783,8 @@ struct RootView: View {
         guard items.count == 1, let id = items.first?.taskID, finishCurrentEdits(),
               let before = store.data.tasks.first(where: { $0.id == id }) else { return false }
         do {
-            let after = try TaskPlanDrop.applying(filter, to: before, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
+            var after = try TaskPlanDrop.applying(filter, to: before, relativeTo: planningToday, firstWeekday: weekStart, cycle: workCycle)
+            if filter != .all { after.plannedAt = after.plannedAt.map(dateInViewedYear) }
             if after != before { try store.saveTask(after) }
             let target: TaskPlanFilter
             switch filter {
@@ -1698,7 +1797,7 @@ struct RootView: View {
             if selection == .thisWeek && target == .thisWeek { scope = .thisWeek }
             else if selection == .thisWeek || isTimeSensitive { scope = target == .all ? .all : (after.projectID.map(SidebarItem.project) ?? .all) }
             else { scope = selection }
-            setListLocation(scope, filter: target)
+            setListLocation(scope, filter: target, year: TaskListPolicy.planningYear(of: after))
             PlanFilterPreferences().save(target, for: (scope ?? .all).planFilterPreferenceKey)
             revealTask(id, animatedScroll: false)
             if after != before {
@@ -1913,8 +2012,125 @@ private struct TaskListScrollActivity: ViewModifier {
     }
 }
 
+private struct PlanningYearPicker: View {
+    let years: [Int]
+    let counts: [Int: Int]
+    let currentYear: Int
+    let selectedYear: Int
+    let onSelect: (Int) -> Void
+    @Environment(\.appTextScale) private var textScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presented = false
+    @FocusState private var focusedYear: Int?
+
+    private var rowHeight: CGFloat { 34 * textScale }
+
+    var body: some View {
+        Button { presented.toggle() } label: {
+            HStack(spacing: 7) {
+                yearLabel(selectedYear)
+                countLabel(selectedYear)
+                Image(systemName: "chevron.down").appFont(.system(size: 8, weight: .semibold))
+                    .rotationEffect(.degrees(presented ? 180 : 0))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: presented)
+                    .accessibilityHidden(true)
+            }.fixedSize()
+        }
+        .buttonStyle(PlanningFilterButtonStyle(selected: presented))
+        .fixedSize()
+        .accessibilityIdentifier("plan.year")
+        .accessibilityLabel(L("年份"))
+        .accessibilityValue(spokenYear(selectedYear))
+        .help(L("\(counts[selectedYear, default: 0]) 项未完成任务"))
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(years, id: \.self, content: yearRow)
+                    }.padding(6)
+                }
+                .frame(width: max(170, 165 * textScale),
+                       height: CGFloat(min(years.count, 8)) * (rowHeight + 2) + 10)
+                .onAppear {
+                    focusedYear = selectedYear
+                    proxy.scrollTo(selectedYear)
+                }
+                .onChange(of: focusedYear) { _, year in
+                    if let year { proxy.scrollTo(year) }
+                }
+                .onMoveCommand { direction in
+                    guard direction == .up || direction == .down,
+                          let index = years.firstIndex(of: focusedYear ?? selectedYear) else { return }
+                    let next = index + (direction == .up ? -1 : 1)
+                    if years.indices.contains(next) { focusedYear = years[next] }
+                }
+                .onExitCommand { presented = false }
+            }
+        }
+    }
+
+    private func yearRow(_ year: Int) -> some View {
+        let selected = year == selectedYear
+        return Button { choose(year) } label: {
+            HStack(spacing: 8) {
+                yearLabel(year)
+                Spacer(minLength: 8)
+                countLabel(year)
+                Image(systemName: "checkmark").appFont(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 13)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .appFont(.callout)
+            .padding(.horizontal, 9)
+            .frame(height: rowHeight)
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .background(selected ? Color.accentColor.opacity(0.10) : Color.primary.opacity(focusedYear == year ? 0.07 : 0),
+                        in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(HoverHighlightButtonStyle(cornerRadius: 7))
+        .focusable(interactions: .edit)
+        .focused($focusedYear, equals: year)
+        .focusEffectDisabled()
+        .onKeyPress(.return) { choose(year); return .handled }
+        .accessibilityLabel(spokenYear(year))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .id(year)
+    }
+
+    private func yearLabel(_ year: Int) -> some View {
+        HStack(spacing: 5) {
+            if year == currentYear {
+                Text(L("本年度")).appFont(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+            }
+            Text(L("\(String(year))年")).fontWeight(.medium).monospacedDigit().foregroundStyle(.primary)
+        }
+    }
+
+    private func countLabel(_ year: Int) -> some View {
+        Text("\(counts[year, default: 0])").appFont(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }
+
+    private func spokenYear(_ year: Int) -> String {
+        let title = L("\(String(year))年")
+        let count = counts[year, default: 0]
+        let yearTitle = year == currentYear ? "\(L("本年度")) · \(title)" : title
+        return "\(yearTitle) · \(L("\(count) 项未完成任务"))"
+    }
+
+    private func choose(_ year: Int) {
+        presented = false
+        onSelect(year)
+    }
+}
+
 private struct PlanningDropTab: View {
     let title: String
+    let fullTitle: String?
     let count: Int
     let selected: Bool
     let action: () -> Void
@@ -1933,8 +2149,8 @@ private struct PlanningDropTab: View {
         .dropDestination(for: TaskDragItem.self) { items, _ in onDrop(items) } isTargeted: { targeted = $0 }
         .onChange(of: dragState.taskID) { _, id in if id == nil { targeted = false } }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(L("\(title)，\(count) 项待办"))
-        .help(L("点击查看；拖入任务以调整周计划，拖到全部保留原计划"))
+        .accessibilityLabel(L("\(fullTitle ?? title)，\(count) 项待办"))
+        .help(fullTitle ?? L("点击查看；拖入任务以调整周计划，拖到全部保留原计划"))
     }
 }
 

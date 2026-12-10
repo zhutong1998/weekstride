@@ -13,7 +13,7 @@ final class TaskNavigationTests: XCTestCase {
         XCTAssertEqual(TaskListSlide.vertical(forward: true).offset(in: .zero), .zero)
     }
 
-    func testListPageIdentityChangesOnlyForScopeOrPlanFilter() {
+    func testListPageIdentityChangesForScopePlanFilterOrYear() {
         let before = TaskViewContext(scope: .all, filter: .thisWeek, search: "")
         var after = before
         after.search = "证书"
@@ -23,6 +23,15 @@ final class TaskNavigationTests: XCTestCase {
         XCTAssertNotEqual(TaskListPageID(scope: .project(UUID()), filter: after.filter), original)
         XCTAssertNotEqual(TaskListPageID(scope: after.scope, filter: .all), original)
         XCTAssertEqual(Set([original, TaskListPageID(scope: after.scope, filter: after.filter)]).count, 1)
+
+        after = before
+        after.planningYear = 2027
+        var earlier = after
+        earlier.planningYear = 2026
+        XCTAssertNotEqual(TaskListPageID(scope: earlier.scope, filter: earlier.filter, planningYear: earlier.planningYear),
+                          TaskListPageID(scope: after.scope, filter: after.filter, planningYear: after.planningYear))
+        XCTAssertEqual(TaskListSlide.between(earlier, after, projectIDs: []), .horizontal(forward: true))
+        XCTAssertEqual(TaskListSlide.between(after, earlier, projectIDs: []), .horizontal(forward: false))
     }
 
     func testListEffectFramesMoveBothPagesAndKeepTheFinalPageUntransformed() {

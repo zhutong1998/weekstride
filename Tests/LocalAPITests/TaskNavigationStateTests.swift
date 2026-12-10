@@ -94,6 +94,26 @@ final class TaskNavigationStateTests: XCTestCase {
         }
     }
 
+    func testDetailedTabsOpenAnOlderTaskInItsPlanningYear() async throws {
+        try await withFixture(cycleTabStyle: .detailed) { fixture in
+            let calendar = Calendar.current
+            let year = calendar.component(.year, from: Date())
+            let past = try XCTUnwrap(calendar.date(from: DateComponents(year: year - 1, month: 6, day: 15)))
+            let old = WorkTask(projectID: fixture.firstProject.id, title: "Previous year's plan", plannedAt: past)
+            try fixture.store.saveTask(old)
+            await self.assertEventually(fixture.host, "The current year must exclude earlier plans in detailed mode.") {
+                let cards = self.visibleCards(in: fixture.host)
+                return cards[fixture.firstCurrent.id] != nil && cards[old.id] == nil
+            }
+
+            self.open(old)
+            await self.assertEventually(fixture.host, "Opening a task in another year must make that year's task visible.") {
+                let cards = self.visibleCards(in: fixture.host)
+                return cards[old.id] != nil && cards[fixture.firstCurrent.id] == nil
+            }
+        }
+    }
+
     func testBlockedNavigationRevealsAnInvalidOffscreenDraft() async throws {
         try await withFixture(extraTaskCount: 200) { fixture in
             NotificationCenter.default.post(name: .init("WorkLedger.newTask"), object: nil)
@@ -168,6 +188,7 @@ final class TaskNavigationStateTests: XCTestCase {
     }
 
     private func withFixture(extraTaskCount: Int = 0, completedOnly: Bool = false, initialFilter: TaskPlanFilter = .all,
+                             cycleTabStyle: CycleTabStyle = .compact,
                              _ test: (Fixture) async throws -> Void) async throws {
         let defaults = UserDefaults.standard
         let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
@@ -198,7 +219,7 @@ final class TaskNavigationStateTests: XCTestCase {
         let encoder = JSONEncoder()
         var domain: [String: Any] = ["appLanguage": "en", "appTextSize": "standard", "weekStart": 6,
                                      "taskColumns": "one", "taskDetails": "expanded", "taskListEffect": "none",
-                                     "apiEnabled": false, "remindersEnabled": false]
+                                     "apiEnabled": false, "remindersEnabled": false, CycleTabStyle.defaultsKey: cycleTabStyle.rawValue]
         for (scope, setting) in [(SidebarItem.all, TaskDisplaySetting(columns: .one, details: .expanded)),
                                   (.project(first.id), TaskDisplaySetting(columns: .two, details: .titles)),
                                   (.project(second.id), TaskDisplaySetting(columns: .one, details: .expanded))] {

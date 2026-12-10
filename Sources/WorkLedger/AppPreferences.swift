@@ -75,6 +75,33 @@ enum CycleTabStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum CycleTabDateStyle: String, CaseIterable, Identifiable {
+    case range, start, end
+
+    static let defaultsKey = "cycleTabDateStyle"
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .range: return L("开始–结束")
+        case .start: return L("只显示开始")
+        case .end: return L("只显示结束")
+        }
+    }
+
+    func label(for range: DateInterval, locale: Locale, calendar: Calendar = .current) -> String {
+        var style = Date.FormatStyle.dateTime.month(.defaultDigits).day(.defaultDigits).locale(locale)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        let start = range.start.formatted(style)
+        let end = range.end.addingTimeInterval(-1).formatted(style)
+        switch self {
+        case .range: return start == end ? start : "\(start)–\(end)"
+        case .start: return start
+        case .end: return end
+        }
+    }
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: Self { self }

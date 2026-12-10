@@ -35,11 +35,13 @@ struct TaskViewContext: Equatable {
     var filter: TaskPlanFilter
     var search: String
     var history: TaskHistoryContext? = nil
+    var planningYear: Int? = nil
 }
 
 struct TaskListPageID: Hashable {
     let scope: SidebarItem
     let filter: TaskPlanFilter
+    var planningYear: Int? = nil
 
     var collapsesCompletedSection: Bool {
         filter == .all && scope != .thisWeek && scope != .completed && !TaskListPolicy.isTimeSensitive(scope)
@@ -98,6 +100,9 @@ enum TaskListSlide: Equatable {
                 + projectIDs.map(SidebarItem.project) + tagIDs.map(SidebarItem.tag)
             return .vertical(forward: (scopes.firstIndex(of: after.scope) ?? scopes.count)
                              > (scopes.firstIndex(of: before.scope) ?? -1))
+        }
+        if let beforeYear = before.planningYear, let afterYear = after.planningYear, beforeYear != afterYear {
+            return .horizontal(forward: afterYear > beforeYear)
         }
         guard before.filter != after.filter else { return nil }
         if let from = filterOrder.firstIndex(of: before.filter), let to = filterOrder.firstIndex(of: after.filter) {
@@ -163,7 +168,8 @@ enum TaskNavigation {
             guard task.completedAt == nil else { return nil }
             switch current.scope {
             case .all, .project, .tag:
-                guard !current.filter.includes(task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle) else { return nil }
+                let staysInYear = current.planningYear.map { $0 == TaskListPolicy.planningYear(of: task, calendar: calendar) } ?? true
+                if staysInYear && current.filter.includes(task, relativeTo: today, firstWeekday: firstWeekday, calendar: calendar, cycle: cycle) { return nil }
                 return TaskViewContext(scope: current.scope, filter: targetFilter, search: "", history: current.history)
             case .thisWeek, .starred, .upcoming, .overdue, .reminders, .completed: return nil
             }

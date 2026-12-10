@@ -323,6 +323,7 @@ Use these raw values, rather than translated UI labels:
 | `workCycleDays` | Integer `1` through `365`; default `7`. Sets the cycle length in `days` mode. |
 | `workCycleAnchor` | Unix timestamp in seconds for fixed-day cycles. A 14-, 21-, or 28-day cycle aligns the anchor's week to `weekStart`. Other custom lengths start on the anchor's local date. When a custom cycle is set, `0` seeds the anchor from the start of the current week. |
 | `cycleTabStyle` | `compact` (default) or `detailed` |
+| `cycleTabDateStyle` | `range` (default), `start`, or `end` for dates on detailed cycle tabs |
 | `appAppearance` | `system`, `light`, `dark` |
 | `appTextSize` | `small`, `standard`, `large`, `extraLarge` |
 | `appLanguage` | `system`, `zh-Hans`, `en` |

@@ -236,6 +236,52 @@ final class TaskListPolicyTests: XCTestCase {
         XCTAssertEqual(TaskListSlide.between(before, after, projectIDs: [], filterOrder: order), .horizontal(forward: false))
     }
 
+    func testPlanningYearCountsOpenTasksAndKeepsYearsWithOnlyCompletions() {
+        let earlier = date("2024-12-31T23:59:59+08:00")
+        let unscheduled = WorkTask(title: "Unscheduled", createdAt: date("2025-01-01T00:00:00+08:00"))
+        let scheduled = WorkTask(title: "Scheduled", createdAt: earlier, plannedAt: date("2026-01-01T00:00:00+08:00"))
+        let finished = WorkTask(title: "Finished", completedAt: earlier, plannedAt: today)
+        let followingYear = date("2027-01-01T00:00:00+08:00")
+
+        XCTAssertEqual(TaskListPolicy.planningYear(of: finished, calendar: calendar), 2024)
+        let counts = TaskListPolicy.planningYearCounts(pending: [unscheduled, scheduled], completed: [finished],
+                                                       relativeTo: followingYear, calendar: calendar)
+        XCTAssertEqual(counts, [2024: 0, 2025: 1, 2026: 1, 2027: 0])
+    }
+
+    func testDetailedPlanningTabsCountEachSideOfACrossYearCycleSeparately() {
+        let endOfYear = date("2026-12-31T23:59:59+08:00")
+        let newYear = date("2027-01-01T00:00:00+08:00")
+        let cycle = WorkCycle(firstWeekday: 5)
+        let previous = WorkTask(title: "Last day", plannedAt: endOfYear)
+        let next = WorkTask(title: "First day", plannedAt: newYear)
+        let unscheduled = WorkTask(title: "Unscheduled last year", createdAt: endOfYear)
+        let finished = WorkTask(title: "Completed first day", completedAt: newYear, plannedAt: endOfYear)
+        let pending = [previous, next, unscheduled]
+
+        let before = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: [finished], cycle: cycle,
+                                                        relativeTo: newYear, year: 2026, calendar: calendar)
+        XCTAssertEqual(before.map(\.filter), [.all, .thisWeek, .unscheduled])
+        XCTAssertEqual(before.map(\.count), [2, 1, 1])
+
+        let after = TaskListPolicy.detailedPlanningTabs(pending: pending, completed: [finished], cycle: cycle,
+                                                       relativeTo: newYear, year: 2027, calendar: calendar)
+        XCTAssertEqual(after.map(\.filter), [.all, .thisWeek, .nextWeek])
+        XCTAssertEqual(after.map(\.count), [1, 1, 0])
+    }
+
+    func testDetailedPlanningTabsExcludeCyclesEndingAtTheStartOfTheSelectedYear() {
+        let cycle = WorkCycle(firstWeekday: 5)
+        let endOfYear = date("2025-12-31T23:59:59+08:00")
+        let before = TaskListPolicy.detailedPlanningTabs(pending: [], completed: [], cycle: cycle,
+                                                        relativeTo: endOfYear, year: 2025, calendar: calendar)
+        let after = TaskListPolicy.detailedPlanningTabs(pending: [], completed: [], cycle: cycle,
+                                                       relativeTo: endOfYear, year: 2026, calendar: calendar)
+
+        XCTAssertEqual(before.map(\.filter), [.all, .thisWeek])
+        XCTAssertEqual(after.map(\.filter), [.all, .nextWeek])
+    }
+
     func testCustomCycleCountsVisibilityAndDropAgree() throws {
         let project = Project(name: "Review")
         let task = WorkTask(projectID: project.id, title: "Held until Friday", plannedAt: date("2026-10-23T00:00:00+08:00"))
