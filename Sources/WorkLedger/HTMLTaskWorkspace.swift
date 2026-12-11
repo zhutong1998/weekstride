@@ -177,7 +177,8 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
                 request.failed = true
             }.store(in: &editNotifications)
             eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
-                guard let self, event.window === self.browser?.window else { return event }
+                guard let self, let window = self.browser?.window,
+                      event.window === window || (event.type == .leftMouseUp && self.mouseDown != nil) else { return event }
                 return self.handleWindowEvent(event)
             }
         }
@@ -190,7 +191,7 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
                 pendingDrag = nil
             case .leftMouseDragged:
                 dragEvent = event
-                if startPendingDrag(fromMovement: true) { return nil }
+                if startPendingDrag() { return nil }
             case .leftMouseUp:
                 mouseDown = nil
                 dragEvent = nil
@@ -427,12 +428,11 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
             _ = startPendingDrag()
         }
 
-        private func startPendingDrag(fromMovement: Bool = false) -> Bool {
-            guard let action = pendingDrag, let mouseDown, let event = dragEvent,
-                  hypot(event.locationInWindow.x - mouseDown.locationInWindow.x,
-                        event.locationInWindow.y - mouseDown.locationInWindow.y) >= 5,
+        private func startPendingDrag() -> Bool {
+            // The monitor tracks the button sequence while WebKit resolves the pressed card.
+            guard let action = pendingDrag, mouseDown != nil, let event = dragEvent,
                   let browser, let host = browser.window?.contentView,
-                  event.window === browser.window, fromMovement || NSEvent.pressedMouseButtons & 1 != 0,
+                  event.window === browser.window,
                   TaskDragState.shared.taskID == nil, draggingID == nil,
                   let task = tasksByID[action.taskID],
                   let data = try? JSONEncoder().encode(TaskDragItem(taskID: action.taskID)) else { return false }

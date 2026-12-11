@@ -1247,10 +1247,16 @@
     const card = event.target.closest(".card");
     if (draft && card?.dataset.taskId !== draft.taskID) commitDraft();
     if (editor && !card && document.activeElement === editor.input) editor.input.blur();
-    if (!event.target.closest(".handle") || !card) return;
-    event.preventDefault();
-    if (!finishEdit(true)) return;
+    if (!card || card.classList.contains("draft")) return;
+    const control = event.target.closest("button, a, input, textarea, select, [contenteditable=true]");
+    const isField = control?.classList.contains("field");
+    if (control && !control.classList.contains("handle") && (!isField || editor)) return;
     const bounds = card.getBoundingClientRect();
+    // A field can still open on click. AppKit takes over only after the pointer moves.
+    if (!isField) {
+      event.preventDefault();
+      if (!finishEdit(true)) return;
+    }
     send("drag", card.dataset.taskId, {
       bounds: {x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height}
     });
