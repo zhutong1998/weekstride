@@ -11,9 +11,17 @@ Your work stays on your computer. Open it offline and move a copy of your tasks 
 
 ## Screenshots
 
-![WeekStride task board in a three-column layout with rendered demo data](docs/images/task-board.png)
+![WeekStride task board on macOS in a three-column layout](docs/images/task-board.png)
 
 *macOS task board with three columns and expanded details.*
+
+![WeekStride on Windows with the sidebar, current period tabs, and inline task details](docs/images/windows-workspace.png)
+
+*Windows workspace showing tasks from several projects, with steps and attachments on the cards.*
+
+![A project in WeekStride for Windows with next week’s work and collapsed completion history](docs/images/windows-project.png)
+
+*Windows project view showing starred tasks, next week’s plan, and completed work.*
 
 ![The macOS reminder editor with its calendar, quick date choices, and time controls](docs/images/macos-reminder-picker.png)
 
@@ -167,7 +175,7 @@ Windows shares the task workspace and backup format with macOS. The local HTTP A
 
 ### macOS
 
-Requires **macOS 14 or later**. Download the **Apple Silicon** archive from [GitHub Releases](https://github.com/zhutong1998/weekstride/releases/latest), extract it, and move `WeekStride.app` to Applications. The current download is ad-hoc signed and is not notarized by Apple. Intel source builds have not been tested on hardware.
+Requires **macOS 14 or later**. Download the **Apple Silicon** archive from [GitHub Releases](https://github.com/zhutong1998/weekstride/releases/latest), extract it, and move `WeekStride.app` to Applications. The download is ad-hoc signed. Apple notarization and Intel hardware verification are pending.
 
 Install the Apple Silicon build with Homebrew:
 
@@ -219,7 +227,7 @@ dotnet run --project Windows/Core.Tests/WeekStride.Core.Tests.csproj
 dotnet publish Windows/App/WeekStride.Windows.csproj -c Release -r win-x64 --self-contained true
 ```
 
-The Windows and macOS apps load the same bundled HTML, CSS, and JavaScript. Windows uses WinForms and WebView2. macOS uses SwiftUI and WebKit. The Windows CI job exercises the packaged executable in WebView2.
+The Windows and macOS apps load the same bundled HTML, CSS, and JavaScript. Windows uses WinForms and WebView2. macOS uses SwiftUI and WebKit. The Windows CI job exercises the packaged executable in WebView2 and checks task creation, editing, navigation, moves, completion, and attachment backup recovery.
 
 ## Contributing
 

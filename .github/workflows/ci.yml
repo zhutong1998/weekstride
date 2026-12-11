@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [main, codex/windows-release]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
