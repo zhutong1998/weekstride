@@ -1,6 +1,6 @@
 cask "weekstride" do
-  version "0.8.1,67"
-  sha256 "ea7f7ba2610d27126eaa15ac90d070260c86f50d3bda08d10df3fbfef06979d1"
+  version "0.9.0,75"
+  sha256 "233b987abf618bed67c3997dc7b780c0b13cf1c7957661600864bd02fa58217f"
 
   url "https://github.com/zhutong1998/weekstride/releases/download/v#{version.csv.first}/weekstride-#{version.csv.first}-#{version.csv.second}-macos-arm64.zip"
   name "WeekStride"

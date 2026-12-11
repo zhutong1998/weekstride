@@ -1,0 +1,156 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace WeekStride;
+
+internal static class WindowsSmoke
+{
+    public static int Run(string output)
+    {
+        Directory.CreateDirectory(output);
+        var temporary = Directory.CreateTempSubdirectory("WeekStrideSmoke-");
+        try
+        {
+            var store = new LedgerStore(temporary.FullName);
+            var settings = new DesktopSettings { Appearance = "light", Language = "en", Columns = 1, ReduceMotion = true };
+            settings.ScopePlans["all"] = "all";
+            var product = LedgerStore.NewId();
+            settings.ScopePlans["project:" + product] = "all";
+            var operations = LedgerStore.NewId();
+            var research = LedgerStore.NewId();
+            var first = LedgerStore.NewId();
+            var second = LedgerStore.NewId();
+            var third = LedgerStore.NewId();
+            var completed = LedgerStore.NewId();
+            var today = new DateTimeOffset(DateTime.Today);
+            var now = LedgerStore.EncodeDate(DateTimeOffset.Now);
+
+            store.Update(ledger =>
+            {
+                ((JsonArray)ledger["projects"]!).Add(Project(product, "Product studio", "3279CF"));
+                ((JsonArray)ledger["projects"]!).Add(Project(operations, "Operations", "168777"));
+                ((JsonArray)ledger["tags"]!).Add(new JsonObject { ["id"] = research, ["name"] = "Research", ["colorHex"] = "9460BD" });
+                var tasks = (JsonArray)ledger["tasks"]!;
+                var review = TaskRow(first, product, "Review the onboarding prototype", "Walk through the first-run flow and capture the points that need a follow-up.",
+                    today, "Keep the checklist visible during the design review.", "Read the brief", "Test the empty state");
+                review["isStarred"] = true;
+                review["tagIDs"] = new JsonArray(JsonValue.Create(research));
+                tasks.Add(review);
+                tasks.Add(TaskRow(second, operations, "Prepare the weekly handoff", "Collect outstanding decisions and share a short summary with the team.",
+                    today, "", "Confirm open items", "Send the handoff"));
+                tasks.Add(TaskRow(third, product, "Plan the next release", "Prioritize the shipping checklist and document what the next cycle will focus on.",
+                    today.AddDays(7), "", "Review milestones"));
+                var recap = TaskRow(completed, product, "Agree on the release goal", "Summarized scope and confirmed the owners.", today, "");
+                recap["completedAt"] = now;
+                tasks.Add(recap);
+            });
+            var sample = Path.Combine(temporary.FullName, "Onboarding checklist.txt");
+            File.WriteAllText(sample, "1. Verify the first-run experience.\n2. Review the empty state.\n");
+            store.AddAttachments(first, [sample]);
+            using var form = new MainForm(store, settings, temporary.FullName, smoke: true) { ClientSize = new Size(1080, 690) };
+            var result = 1;
+            form.Shown += async (_, _) =>
+            {
+                try
+                {
+                    await form.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                    await RequireVisible(form, first, second, third);
+                    await Task.Delay(220);
+                    await form.CaptureAsync(Path.Combine(output, "windows-workspace.png"));
+
+                    await form.NavigateAsync("project:" + product);
+                    await RequireVisible(form, first, third);
+                    if ((await Rows(form)).Contains(second)) throw new InvalidOperationException("Project navigation showed another project's task.");
+                    await Task.Delay(220);
+                    await form.CaptureAsync(Path.Combine(output, "windows-project.png"));
+
+                    const string renamed = "Review the final onboarding prototype";
+                    var edit = await form.ExecuteAsync($$"""
+                        (() => {
+                          document.querySelector('.card[data-task-id="{{first}}"] .field[data-field="title"]').click();
+                          const input = document.activeElement;
+                          if (input.tagName !== 'INPUT') return false;
+                          input.value = {{JsonSerializer.Serialize(renamed)}};
+                          input.dispatchEvent(new Event('input', {bubbles:true}));
+                          input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+                          return true;
+                        })()
+                        """);
+                    if (edit != "true") throw new InvalidOperationException("The title editor did not focus.");
+                    await Eventually(() => MainForm.StringValue(Find(first)?["title"]) == renamed, "The WebView title edit did not persist.");
+
+                    await form.DropAsync(third, "project:" + operations);
+                    if (MainForm.StringValue(Find(third)?["projectID"]) != operations)
+                        throw new InvalidOperationException("Moving a task to another project did not persist.");
+                    await form.DropAsync(first, "plan:nextWeek");
+                    if (Find(first)?["plannedAt"]?.GetValue<double>() != WorkspaceProjection.PlanDate(form.State, "nextWeek"))
+                        throw new InvalidOperationException("Moving a task to another period did not persist.");
+                    await form.NavigateAsync("all");
+                    await RequireVisible(form, first, second, third);
+                    await form.ExecuteAsync($$"""document.querySelector('.card[data-task-id="{{first}}"] .completion').click()""");
+                    await Eventually(() => Find(first)?["completedAt"] is not null, "The completion action did not persist.");
+
+                    var backup = Path.Combine(temporary.FullName, "smoke.workledgerbackup");
+                    store.ExportBackup(backup);
+                    var copy = new LedgerStore(Path.Combine(temporary.FullName, "restored"));
+                    copy.RestoreBackup(backup);
+                    var restored = MainForm.Entries(copy.Read()["tasks"]).Single(task => MainForm.StringValue(task["id"]) == first);
+                    var attachment = MainForm.Entries(restored["attachments"]).Single();
+                    var stored = copy.AttachmentPath(MainForm.StringValue(attachment["storedName"]));
+                    if (File.ReadAllText(stored) != File.ReadAllText(sample))
+                        throw new InvalidOperationException("The backup did not preserve the attachment.");
+                    File.WriteAllText(Path.Combine(output, "windows-smoke.txt"),
+                        "Passed WebView2 rendering, project navigation, title editing, task moves, completion, and attachment backup/restore.\n");
+                    result = 0;
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine(error);
+                    File.WriteAllText(Path.Combine(output, "windows-smoke.txt"), error.ToString());
+                }
+                finally { form.Close(); }
+            };
+            Application.Run(form);
+            return result;
+
+            JsonObject? Find(string id) => MainForm.Entries(store.Read()["tasks"])
+                .SingleOrDefault(task => MainForm.StringValue(task["id"]) == id);
+
+            JsonObject TaskRow(string id, string project, string title, string details, DateTimeOffset plan, string notes, params string[] steps) => new()
+            {
+                ["id"] = id, ["projectID"] = project, ["title"] = title, ["details"] = details, ["notes"] = notes,
+                ["plannedAt"] = LedgerStore.EncodeDate(plan), ["planGranularity"] = "day", ["createdAt"] = now, ["updatedAt"] = now,
+                ["attachments"] = new JsonArray(), ["subtasks"] = new JsonArray(steps.Select(title => (JsonNode)new JsonObject
+                { ["id"] = LedgerStore.NewId(), ["title"] = title }).ToArray())
+            };
+        }
+        finally
+        {
+            try { temporary.Delete(recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static JsonObject Project(string id, string name, string color) => new()
+    {
+        ["id"] = id, ["name"] = name, ["colorHex"] = color, ["isArchived"] = false
+    };
+
+    private static async Task<string[]> Rows(MainForm form) => JsonSerializer.Deserialize<string[]>(
+        await form.ExecuteAsync("window.workspace.rows()")) ?? [];
+
+    private static async Task RequireVisible(MainForm form, params string[] expected)
+    {
+        var visible = await Rows(form);
+        if (!expected.All(visible.Contains))
+            throw new InvalidOperationException($"Expected {string.Join(", ", expected)}, instead received {string.Join(", ", visible)}.");
+    }
+
+    private static async Task Eventually(Func<bool> condition, string failure)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline) await Task.Delay(25);
+        if (!condition()) throw new InvalidOperationException(failure);
+    }
+}

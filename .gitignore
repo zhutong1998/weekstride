@@ -19,3 +19,6 @@ api-token
 *.p8
 *.key
 *.mobileprovision
+
+/Windows/**/bin/
+/Windows/**/obj/

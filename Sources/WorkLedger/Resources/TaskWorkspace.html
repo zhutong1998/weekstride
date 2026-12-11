@@ -335,7 +335,10 @@
     return value.startsWith("#") ? value : "#" + value;
   }
   function send(type, taskID, options = {}) {
-    window.webkit?.messageHandlers.workspace?.postMessage({type, taskID, ...options});
+    const message = {type, taskID, ...options};
+    const mac = window.webkit?.messageHandlers.workspace;
+    if (mac) mac.postMessage(message);
+    else window.chrome?.webview?.postMessage(message);
   }
   function editorAction(task, field, event, itemID) {
     const box = event.currentTarget.getBoundingClientRect();
@@ -1241,7 +1244,10 @@
     if (contextMenu && !contextMenu.contains(event.target)) closeContextMenu();
     if (openPlan && !openPlan.contains(event.target)) closePlan();
   });
+  const windowsBridge = window.chrome?.webview;
+  let windowsDrag;
   viewport.addEventListener("pointerdown", event => {
+    windowsDrag = null;
     viewport.classList.remove("window-blurred");
     if (event.button !== 0) return;
     const card = event.target.closest(".card");
@@ -1257,12 +1263,45 @@
       event.preventDefault();
       if (!finishEdit(true)) return;
     }
-    send("drag", card.dataset.taskId, {
-      bounds: {x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height}
-    });
+    const box = {x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height};
+    if (windowsBridge) {
+      windowsDrag = {taskID: card.dataset.taskId, bounds: box, x: event.clientX, y: event.clientY};
+    } else {
+      send("drag", card.dataset.taskId, {bounds: box});
+    }
   });
-  window.addEventListener("pointermove", () => viewport.classList.remove("window-blurred"));
+  window.addEventListener("pointermove", event => {
+    viewport.classList.remove("window-blurred");
+    if (!windowsDrag) return;
+    if (!(event.buttons & 1)) { windowsDrag = null; return; }
+    if (Math.hypot(event.clientX - windowsDrag.x, event.clientY - windowsDrag.y) < 5) return;
+    const {taskID, bounds} = windowsDrag;
+    windowsDrag = null;
+    send("drag", taskID, {bounds});
+  });
+  for (const type of ["pointerup", "pointercancel"]) {
+    window.addEventListener(type, () => { windowsDrag = null; });
+  }
+  if (windowsBridge) {
+    viewport.addEventListener("dragover", event => {
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = fileHover(event.clientX, event.clientY) ? "copy" : "none";
+    });
+    viewport.addEventListener("dragleave", event => {
+      if (!(event.relatedTarget instanceof Node) || !viewport.contains(event.relatedTarget)) fileHover();
+    });
+    viewport.addEventListener("drop", event => {
+      const files = Array.from(event.dataTransfer.files);
+      if (!files.length) return;
+      event.preventDefault();
+      const taskID = fileHover(event.clientX, event.clientY);
+      fileHover();
+      if (taskID) windowsBridge.postMessageWithAdditionalObjects?.({type: "fileDrop", taskID}, files);
+    });
+  }
   window.addEventListener("blur", () => {
+    windowsDrag = null;
     closeContextMenu();
     closePlan();
     stageDraft();

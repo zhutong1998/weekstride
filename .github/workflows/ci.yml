@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/windows-release]
   pull_request:
   workflow_dispatch:
 
@@ -27,3 +27,61 @@ jobs:
         run: ./scripts/build.sh
       - name: Verify application signature
         run: codesign --verify --deep --strict build/Build/Products/Release/WeekStride.app
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Test ledger storage and workspace rules
+        run: dotnet run --configuration Release --project Windows/Core.Tests/WeekStride.Core.Tests.csproj
+      - name: Publish Windows application
+        run: |
+          [xml]$plist = Get-Content Resources/Info.plist
+          $version = $plist.SelectSingleNode('//key[text()="CFBundleShortVersionString"]/following-sibling::*[1]').InnerText
+          $build = $plist.SelectSingleNode('//key[text()="CFBundleVersion"]/following-sibling::*[1]').InnerText
+          dotnet publish Windows/App/WeekStride.Windows.csproj -c Release -r win-x64 --self-contained true "-p:Version=$version" -o "$env:RUNNER_TEMP\WeekStride"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = "weekstride-$version-$build-windows-x64.zip"
+          "WEEKSTRIDE_WINDOWS_ARCHIVE=$archive" >> $env:GITHUB_ENV
+          Compress-Archive -Path "$env:RUNNER_TEMP\WeekStride" -DestinationPath "$env:RUNNER_TEMP\$archive"
+          Expand-Archive "$env:RUNNER_TEMP\$archive" -DestinationPath "$env:RUNNER_TEMP\weekstride-package"
+      - name: Ensure the WebView2 Runtime is installed
+        run: |
+          $runtime = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue
+          if (!$runtime) {
+            $setup = "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $installer = Start-Process $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+            if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
+          }
+      - name: Exercise the packaged app in WebView2
+        run: |
+          $output = "$env:RUNNER_TEMP\weekstride-smoke"
+          New-Item -ItemType Directory -Path $output | Out-Null
+          $app = Start-Process "$env:RUNNER_TEMP\weekstride-package\WeekStride\WeekStride.exe" -ArgumentList '--smoke', ('"' + $output + '"') -PassThru
+          if (!$app.WaitForExit(90000)) {
+            Stop-Process -Id $app.Id -Force
+            throw 'The Windows workspace smoke test timed out.'
+          }
+          Get-ChildItem "$output\*.txt" | ForEach-Object { Get-Content $_.FullName }
+          if ($app.ExitCode -ne 0) { throw "The Windows workspace smoke test exited with $($app.ExitCode)." }
+          if (!(Test-Path "$output\windows-workspace.png")) { throw 'The workspace screenshot was not captured.' }
+      - name: Upload smoke evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-workspace-evidence
+          path: ${{ runner.temp }}/weekstride-smoke/
+      - name: Upload verified Windows package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: weekstride-windows-x64
+          path: ${{ runner.temp }}/${{ env.WEEKSTRIDE_WINDOWS_ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
