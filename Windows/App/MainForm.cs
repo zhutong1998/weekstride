@@ -19,7 +19,12 @@ internal sealed class MainForm : Form
     private readonly WorkspaceActions actions;
     private readonly ListBox sidebar = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, BorderStyle = BorderStyle.None, ItemHeight = 35, AllowDrop = true };
     private readonly Label scopeTitle = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly TextBox search = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 14, 2, 11) };
+    private readonly Panel searchBox = new() { Height = 34, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    private readonly TextBox search = new() { BorderStyle = BorderStyle.None };
+    private readonly Label searchHint = new()
+    {
+        Dock = DockStyle.Fill, Padding = new Padding(9, 0, 9, 0), TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.IBeam
+    };
     private readonly FlowLayoutPanel periods = new() { AutoScroll = true, WrapContents = false, Dock = DockStyle.Fill, Padding = new Padding(6, 3, 6, 1) };
     private readonly ComboBox years = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 122, Margin = new Padding(4, 7, 8, 7), Dock = DockStyle.Top };
     private readonly WebView2 workspace = new() { Dock = DockStyle.Fill };
@@ -112,16 +117,31 @@ internal sealed class MainForm : Form
         area.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         top = Table(4, 1);
         top.Padding = new Padding(15, 0, 10, 0);
+        top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 238));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         scopeTitle.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
         foreach (var button in new[] { add, options })
-            button.Margin = new Padding(6, 11, 6, 11);
+        {
+            button.Dock = DockStyle.None;
+            button.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            button.Margin = new Padding(6, 0, 6, 0);
+            button.MinimumSize = new Size(0, 34);
+        }
+        searchBox.Controls.Add(search);
+        searchBox.Controls.Add(searchHint);
+        searchHint.BringToFront();
+        searchBox.SizeChanged += (_, _) => search.SetBounds(9,
+            Math.Max(0, (searchBox.ClientSize.Height - search.PreferredHeight) / 2), Math.Max(0, searchBox.ClientSize.Width - 18), search.PreferredHeight);
+        searchBox.Click += (_, _) => search.Focus();
+        searchHint.Click += (_, _) => search.Focus();
+        search.GotFocus += (_, _) => UpdateSearchHint();
+        search.LostFocus += (_, _) => UpdateSearchHint();
         top.Controls.Add(scopeTitle, 0, 0);
         top.Controls.Add(add, 1, 0);
-        top.Controls.Add(search, 2, 0);
+        top.Controls.Add(searchBox, 2, 0);
         top.Controls.Add(options, 3, 0);
         area.Controls.Add(top, 0, 0);
 
@@ -137,6 +157,11 @@ internal sealed class MainForm : Form
         layout.Controls.Add(area, 1, 0);
         Controls.Add(layout);
 
+        workspace.SizeChanged += async (_, _) =>
+        {
+            if (settings.Columns == 4 && UpdateAdaptiveColumns() && pageLoaded)
+                await SafeAsync(RefreshAsync);
+        };
         sidebar.DrawItem += DrawScope;
         sidebar.SelectedIndexChanged += async (_, _) =>
         {
@@ -173,6 +198,7 @@ internal sealed class MainForm : Form
         };
         search.TextChanged += async (_, _) =>
         {
+            UpdateSearchHint();
             if (loadingControls || !pageLoaded || search.Text == state.Search) return;
             await SafeAsync(async () =>
             {
@@ -673,6 +699,7 @@ internal sealed class MainForm : Form
         var systemDark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "AppsUseLightTheme", 1) is 0;
         settings.Apply(state, systemDark);
+        if (settings.Columns == 4) UpdateAdaptiveColumns();
         canvas = ColorTranslator.FromHtml(state.Dark ? "#15171b" : "#f9fafc");
         panel = ColorTranslator.FromHtml(state.Dark ? "#202329" : "#eef2f7");
         ink = ColorTranslator.FromHtml(state.Dark ? "#eff2f7" : "#202a36");
@@ -682,14 +709,16 @@ internal sealed class MainForm : Form
         BackColor = layout.BackColor = area.BackColor = top.BackColor = strip.BackColor = canvas;
         navigation.BackColor = sidebar.BackColor = navigationButtons.BackColor = panel;
         scopeTitle.ForeColor = search.ForeColor = years.ForeColor = ink;
-        search.BackColor = years.BackColor = panel;
+        searchBox.BackColor = search.BackColor = years.BackColor = panel;
+        searchHint.ForeColor = muted;
         workspace.DefaultBackgroundColor = canvas;
         add.Text = L("+  New task", "+  新任务");
         options.Text = L("Settings", "设置");
         addProject.Text = L("+  Project", "+  项目");
         addTag.Text = L("+  Tag", "+  标签");
-        search.PlaceholderText = L("Search tasks and attachments", "搜索任务和附件");
-        search.AccessibleName = search.PlaceholderText;
+        searchHint.Text = L("Search tasks and attachments", "搜索任务和附件");
+        search.AccessibleName = searchHint.Text;
+        UpdateSearchHint();
         years.AccessibleName = L("Period year", "周期年份");
         foreach (var button in new[] { add, options, addProject, addTag }) StyleButton(button);
         tray.Visible = !smoke && (settings.CloseToTray || settings.Reminders);
@@ -697,6 +726,17 @@ internal sealed class MainForm : Form
         trayMenu.Items.Add(L("Open WeekStride", "打开 WeekStride"), null, (_, _) => BringBack());
         trayMenu.Items.Add(L("Exit", "退出"), null, (_, _) => { quitting = true; Close(); });
         RefreshChrome(store.Read(), force: true);
+    }
+
+    private void UpdateSearchHint() => searchHint.Visible = !search.Focused && search.TextLength == 0;
+
+    private bool UpdateAdaptiveColumns()
+    {
+        var columnWidth = (int)Math.Round(340 * state.TextScale * DeviceDpi / 96);
+        var columns = Math.Clamp(workspace.ClientSize.Width / columnWidth, 1, 3);
+        if (state.Columns == columns) return false;
+        state.Columns = columns;
+        return true;
     }
 
     private async Task AddScopeAsync(bool isTag)

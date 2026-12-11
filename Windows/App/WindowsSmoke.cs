@@ -90,6 +90,34 @@ internal static class WindowsSmoke
                     await form.ExecuteAsync($$"""document.querySelector('.card[data-task-id="{{first}}"] .completion').click()""");
                     await Eventually(() => Find(first)?["completedAt"] is not null, "The completion action did not persist.");
 
+                    await form.BeginDraftAsync();
+                    const string draftTitle = "Capture the project decisions";
+                    const string draftDetails = "Summarize the decisions from the smoke test.";
+                    const string draftStep = "Record confirmed owners";
+                    var draftId = MainForm.StringValue(form.State.Draft?["id"]);
+                    var created = await form.ExecuteAsync($$"""
+                        (() => {
+                          const card = document.querySelector('.card.draft');
+                          function type(field, value) {
+                            const input = card.querySelector(`[data-draft-field="${field}"]`);
+                            if (!input) throw new Error(`Missing draft field ${field}`);
+                            input.value = value;
+                            input.dispatchEvent(new Event('input', {bubbles:true}));
+                            return input;
+                          }
+                          if (!card) return false;
+                          const title = type('title', {{JsonSerializer.Serialize(draftTitle)}});
+                          type('details', {{JsonSerializer.Serialize(draftDetails)}});
+                          type('newStep', {{JsonSerializer.Serialize(draftStep)}});
+                          title.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+                          return true;
+                        })()
+                        """);
+                    if (created != "true") throw new InvalidOperationException("The WebView draft was not editable.");
+                    await Eventually(() => Find(draftId) is { } task && MainForm.StringValue(task["title"]) == draftTitle &&
+                        MainForm.StringValue(task["details"]) == draftDetails && MainForm.Entries(task["subtasks"])
+                            .Any(step => MainForm.StringValue(step["title"]) == draftStep), "Draft title, details, or step did not persist.");
+
                     var backup = Path.Combine(temporary.FullName, "smoke.workledgerbackup");
                     store.ExportBackup(backup);
                     var copy = new LedgerStore(Path.Combine(temporary.FullName, "restored"));
@@ -100,7 +128,7 @@ internal static class WindowsSmoke
                     if (File.ReadAllText(stored) != File.ReadAllText(sample))
                         throw new InvalidOperationException("The backup did not preserve the attachment.");
                     File.WriteAllText(Path.Combine(output, "windows-smoke.txt"),
-                        "Passed WebView2 rendering, project navigation, title editing, task moves, completion, and attachment backup/restore.\n");
+                        "Passed WebView2 rendering, project navigation, title editing, task moves, completion, draft creation, and attachment backup/restore.\n");
                     result = 0;
                 }
                 catch (Exception error)

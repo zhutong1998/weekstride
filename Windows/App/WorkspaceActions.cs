@@ -309,6 +309,19 @@ internal sealed class WorkspaceActions(LedgerStore store, Form owner, WorkspaceS
         if (!Guid.TryParse(itemId, out var id) || Find(Records(task, "attachments"), id) is not { } attachment) return false;
         var path = draft ? draftFiles[Text(attachment, "id")] : store.AttachmentPath(Text(attachment, "storedName"));
         if (!File.Exists(path)) throw new IOException(L("The attachment is missing.", "找不到该附件。"));
+        var extension = Path.GetExtension(Text(attachment, "name"));
+        if (!draft && !Path.HasExtension(path) && extension.Length is > 1 and <= 21 && extension.Skip(1).All(char.IsAsciiLetterOrDigit))
+        {
+            // Older macOS drafts saved attachment bytes under a bare UUID.
+            var previewFolder = Path.Combine(store.DirectoryPath, "opened-attachments");
+            Directory.CreateDirectory(previewFolder);
+            var previewPath = Path.Combine(previewFolder, id.ToString("N") + extension);
+            var source = new FileInfo(path);
+            var preview = new FileInfo(previewPath);
+            if (!preview.Exists || preview.Length != source.Length || preview.LastWriteTimeUtc != source.LastWriteTimeUtc)
+                File.Copy(path, previewPath, overwrite: true);
+            path = previewPath;
+        }
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         return false;
     }
