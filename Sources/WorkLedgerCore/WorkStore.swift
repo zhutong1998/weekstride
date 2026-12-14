@@ -73,6 +73,80 @@ public final class WorkStore: ObservableObject {
     }
 
     @discardableResult
+    public func saveProjectMember(projectID: UUID, member: ProjectMember) throws -> ProjectMember {
+        var member = member
+        member.name = member.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try updateProjectLog(projectID) { project in
+            var members = project.members ?? []
+            if let index = members.firstIndex(where: { $0.id == member.id }) {
+                members[index] = member
+            } else {
+                members.append(member)
+            }
+            project.members = members
+        }
+        return member
+    }
+
+    @discardableResult
+    public func deleteProjectMember(projectID: UUID, memberID: UUID) throws -> ProjectMember {
+        try updateProjectLog(projectID) { project in
+            var members = project.members ?? []
+            guard let index = members.firstIndex(where: { $0.id == memberID }) else {
+                throw LedgerError.notFound("项目角色不存在。")
+            }
+            guard project.logEntries?.contains(where: { $0.memberIDs.contains(memberID.uuidString) }) != true else {
+                throw LedgerError.conflict("这个角色仍用于项目日志。请先修改对应日志的角色。")
+            }
+            let member = members.remove(at: index)
+            project.members = members
+            return member
+        }
+    }
+
+    @discardableResult
+    public func saveProjectLogEntry(projectID: UUID, entry: ProjectLogEntry) throws -> ProjectLogEntry {
+        var entry = entry
+        entry.steps = entry.steps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        entry.links = entry.links.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        try updateProjectLog(projectID) { project in
+            var entries = project.logEntries ?? []
+            if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                entries[index] = entry
+            } else {
+                entries.append(entry)
+            }
+            project.logEntries = entries
+        }
+        return entry
+    }
+
+    @discardableResult
+    public func deleteProjectLogEntry(projectID: UUID, entryID: UUID) throws -> ProjectLogEntry {
+        try updateProjectLog(projectID) { project in
+            var entries = project.logEntries ?? []
+            guard let index = entries.firstIndex(where: { $0.id == entryID }) else {
+                throw LedgerError.notFound("项目日志不存在。")
+            }
+            let entry = entries.remove(at: index)
+            project.logEntries = entries
+            return entry
+        }
+    }
+
+    private func updateProjectLog<Result>(_ id: UUID, _ edit: (inout Project) throws -> Result) throws -> Result {
+        guard let index = data.projects.firstIndex(where: { $0.id == id }) else {
+            throw LedgerError.notFound("项目不存在。")
+        }
+        var next = data
+        let result = try edit(&next.projects[index])
+        // Older versions cannot safely rewrite a ledger containing project logs.
+        next.schemaVersion = 2
+        try commit(next)
+        return result
+    }
+
+    @discardableResult
     public func addTag(name: String, colorHex: String = "9462C4") throws -> TaskTag {
         let tag = TaskTag(name: name.trimmingCharacters(in: .whitespacesAndNewlines), colorHex: colorHex)
         var next = data; next.tags.append(tag)
@@ -579,6 +653,8 @@ public final class WorkStore: ObservableObject {
     }
 
     private func commit(_ next: LedgerData) throws {
+        var next = next
+        if next.schemaVersion == 1, data.schemaVersion == 2 { next.schemaVersion = 2 }
         guard next != data else { return }
         try Self.validate(next)
         let encodedData = try Self.encoded(next)
@@ -618,7 +694,9 @@ public final class WorkStore: ObservableObject {
     }
 
     private nonisolated static func validate(_ ledger: LedgerData) throws {
-        guard ledger.schemaVersion == 1 else { throw LedgerError.invalid("不支持此数据版本，请保留原文件并更新应用。") }
+        guard ledger.schemaVersion == 1 || ledger.schemaVersion == 2 else {
+            throw LedgerError.invalid("不支持此数据版本，请保留原文件并更新应用。")
+        }
         guard Set(ledger.projects.map(\.id)).count == ledger.projects.count,
               Set(ledger.tags.map(\.id)).count == ledger.tags.count,
               Set(ledger.tasks.map(\.id)).count == ledger.tasks.count else { throw LedgerError.invalid("数据包含重复 ID。") }
@@ -633,6 +711,10 @@ public final class WorkStore: ObservableObject {
             guard !project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LedgerError.invalid("项目名称不能为空。") }
             let color = project.colorHex.hasPrefix("#") ? String(project.colorHex.dropFirst()) : project.colorHex
             guard color.count == 6, color.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { throw LedgerError.invalid("项目颜色必须为六位十六进制颜色。") }
+            if ledger.schemaVersion == 1, project.members?.isEmpty == false || project.logEntries?.isEmpty == false {
+                throw LedgerError.invalid("包含项目日志的数据必须使用第 2 版数据格式。")
+            }
+            try validateProjectLog(project)
         }
         for tag in ledger.tags {
             guard !tag.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LedgerError.invalid("标签名称不能为空。") }
@@ -687,5 +769,39 @@ public final class WorkStore: ObservableObject {
             }
             checked.formUnion(path)
         }
+    }
+
+    private nonisolated static func validateProjectLog(_ project: Project) throws {
+        let members = project.members ?? []
+        let memberIDs = Set(members.map(\.id.uuidString))
+        guard memberIDs.count == members.count,
+              members.allSatisfy({ hasText($0.name, limit: 120) }) else {
+            throw LedgerError.invalid("项目角色 ID 重复或名称无效。")
+        }
+        var entryIDs: Set<UUID> = []
+        for entry in project.logEntries ?? [] {
+            guard entryIDs.insert(entry.id).inserted else { throw LedgerError.invalid("项目日志 ID 重复。") }
+            guard !entry.memberIDs.isEmpty, Set(entry.memberIDs).count == entry.memberIDs.count else {
+                throw LedgerError.invalid("请至少选择一个项目角色，且不能重复选择。")
+            }
+            guard entry.memberIDs.allSatisfy({ $0 == "self" || memberIDs.contains($0) }) else {
+                throw LedgerError.invalid("日志关联的项目角色不存在。")
+            }
+            guard hasText(entry.body, limit: 40_000),
+                  entry.steps.count <= 100, entry.steps.allSatisfy({ hasText($0, limit: 1_000) }) else {
+                throw LedgerError.invalid("项目日志正文或步骤为空，或超过长度限制。")
+            }
+            guard entry.links.count <= 30, entry.links.allSatisfy(ProjectLogEntry.isValidLink) else {
+                throw LedgerError.invalid("项目日志最多支持 30 个有效的 HTTP 或 HTTPS 链接。")
+            }
+            guard isValidDate(entry.endedAt),
+                  entry.startedAt.map({ isValidDate($0) && $0 <= entry.endedAt }) ?? true else {
+                throw LedgerError.invalid("项目日志结束时间不能早于开始时间，且日期必须有效。")
+            }
+        }
+    }
+
+    private nonisolated static func hasText(_ value: String, limit: Int) -> Bool {
+        value.utf8.count <= limit && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

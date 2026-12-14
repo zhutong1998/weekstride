@@ -52,15 +52,17 @@ public sealed partial class LedgerStore
         throw Invalid($"The ledger field {key} must be an integer.");
     }
 
-    private static DateTimeOffset RequireDate(JsonNode? node, string key)
+    private static DateTimeOffset RequireDate(JsonNode? node, string key) => DecodeDate(DateSeconds(node, key));
+
+    private static double DateSeconds(JsonNode? node, string key)
     {
         if (node is JsonValue value)
         {
             if (value.TryGetValue<double>(out var date))
-                return DecodeDate(date);
+                return date;
             if (value.GetValueKind() == JsonValueKind.Number &&
                 double.TryParse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out date))
-                return DecodeDate(date);
+                return date;
         }
         throw Invalid($"The ledger field {key} must be a date.");
     }
@@ -142,13 +144,19 @@ public sealed partial class LedgerStore
 
     private static void Validate(JsonObject ledger)
     {
-        if (RequireInteger(ledger["schemaVersion"], "schema version") != 1)
+        var schemaVersion = RequireInteger(ledger["schemaVersion"], "schema version");
+        if (schemaVersion is not (1 or 2))
             throw Invalid("This ledger version is unsupported.");
         var projects = RequireArray(ledger, "projects");
         var projectIds = ValidateNamesAndColors(projects);
         HashSet<Guid> tagIds = ledger.ContainsKey("tags") ? ValidateNamesAndColors(RequireArray(ledger, "tags")) : [];
         foreach (var project in Objects(projects))
+        {
             RequireBoolean(project["isArchived"], "isArchived");
+            if (schemaVersion == 1 && (project["members"] is JsonArray { Count: > 0 } || project["logEntries"] is JsonArray { Count: > 0 }))
+                throw Invalid("Project logs require ledger version 2.");
+            ValidateProjectLog(project);
+        }
 
         var tasks = RequireArray(ledger, "tasks");
         var taskIds = new HashSet<Guid>();

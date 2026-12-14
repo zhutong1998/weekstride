@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 namespace WeekStride;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private const string WorkspaceOrigin = "app.weekstride.invalid";
     private const string WorkspaceAddress = "https://app.weekstride.invalid/TaskWorkspace.html";
@@ -84,7 +84,6 @@ internal sealed class MainForm : Form
 
         Text = "WeekStride";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(760, 490);
         ClientSize = new Size(1180, 760);
         Font = new Font("Segoe UI", 10f);
         Icon = SystemIcons.Application;
@@ -139,10 +138,14 @@ internal sealed class MainForm : Form
         searchHint.Click += (_, _) => search.Focus();
         search.GotFocus += (_, _) => UpdateSearchHint();
         search.LostFocus += (_, _) => UpdateSearchHint();
-        top.Controls.Add(scopeTitle, 0, 0);
+        var heading = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        heading.Controls.Add(scopeTitle);
+        heading.Controls.Add(projectToolbar);
+        top.Controls.Add(heading, 0, 0);
         top.Controls.Add(add, 1, 0);
         top.Controls.Add(searchBox, 2, 0);
         top.Controls.Add(options, 3, 0);
+        InitializeProjectToolbar();
         area.Controls.Add(top, 0, 0);
 
         strip = Table(2, 1);
@@ -156,6 +159,8 @@ internal sealed class MainForm : Form
         layout.Controls.Add(navigation, 0, 0);
         layout.Controls.Add(area, 1, 0);
         Controls.Add(layout);
+        SizeWindowChrome();
+        DpiChanged += (_, _) => BeginInvoke(SizeWindowChrome);
 
         workspace.SizeChanged += async (_, _) =>
         {
@@ -199,7 +204,14 @@ internal sealed class MainForm : Form
         search.TextChanged += async (_, _) =>
         {
             UpdateSearchHint();
-            if (loadingControls || !pageLoaded || search.Text == state.Search) return;
+            if (loadingControls || !pageLoaded) return;
+            if (state.ShowingProjectLog)
+            {
+                state.ProjectLogSearch = search.Text;
+                await SafeAsync(RefreshAsync);
+                return;
+            }
+            if (search.Text == state.Search) return;
             await SafeAsync(async () =>
             {
                 if (!await FlushAsync()) return;
@@ -256,6 +268,7 @@ internal sealed class MainForm : Form
             browser.Settings.AreHostObjectsAllowed = false;
             browser.Settings.IsStatusBarEnabled = false;
             browser.Settings.IsZoomControlEnabled = false;
+            browser.Settings.IsSwipeNavigationEnabled = false;
             browser.NavigationStarting += (_, e) => e.Cancel = !IsWorkspace(e.Uri);
             browser.FrameNavigationStarting += (_, e) => e.Cancel = true;
             browser.NewWindowRequested += (_, e) => e.Handled = true;
@@ -317,6 +330,11 @@ internal sealed class MainForm : Form
             BeginInvoke(() => { if (fences.Remove(token, out var fence)) fence.TrySetResult(); });
             return;
         }
+        if (type == "projectLog")
+        {
+            BeginInvoke(async () => await SafeAsync(() => ReceiveProjectLogAsync(message)));
+            return;
+        }
         var id = StringValue(message["taskID"]);
         if (!Guid.TryParseExact(id, "D", out _) || !renderedTasks.Contains(id)) return;
 
@@ -350,6 +368,50 @@ internal sealed class MainForm : Form
                         await ExecuteAsync("window.workspace.draftRejected(" + System.Text.Json.JsonSerializer.Serialize(id) + ")");
                 }
             }));
+        }
+    }
+
+    private async Task ReceiveProjectLogAsync(JsonObject message)
+    {
+        var projectID = StringValue(message["projectID"]);
+        var activeProject = state.ShowingProjectLog && Guid.TryParseExact(projectID, "D", out _) &&
+            state.Scope.Equals("project:" + projectID, StringComparison.OrdinalIgnoreCase);
+        var action = StringValue(message["action"]);
+        if (action == "filterMember")
+        {
+            if (activeProject) await FilterProjectLogAsync(StringValue(message["memberID"]));
+            return;
+        }
+        if (action == "openLink")
+        {
+            if (!activeProject) return;
+            var url = StringValue(message["url"]);
+            var project = Entries(store.Read()["projects"]).FirstOrDefault(row =>
+                StringValue(row["id"]).Equals(projectID, StringComparison.OrdinalIgnoreCase));
+            if (LedgerStore.IsProjectLogLink(url) && Entries(project?["logEntries"]).Any(entry =>
+                entry["links"] is JsonArray links && links.Any(link => StringValue(link) == url)))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+            return;
+        }
+
+        var requestID = StringValue(message["requestID"]);
+        if (requestID.Length is 0 or > 80) return;
+        string? failure = null;
+        try
+        {
+            if (!activeProject) throw new InvalidOperationException(L("This project log is no longer open.", "此项目日志已关闭。"));
+            store.UpdateProjectLog(projectID, message);
+        }
+        catch (Exception error) { failure = error.Message; }
+        // Update the original record visible behind a stale editor without discarding its draft.
+        try
+        {
+            if (activeProject) await RefreshAsync();
+        }
+        finally
+        {
+            await ExecuteAsync("window.workspace.projectLogResult(" +
+                System.Text.Json.JsonSerializer.Serialize(requestID) + "," + System.Text.Json.JsonSerializer.Serialize(failure) + ")");
         }
     }
 
@@ -396,8 +458,9 @@ internal sealed class MainForm : Form
                 if (!pageLoaded) continue;
                 var payload = WorkspaceProjection.Build(ledger, state);
                 renderedTasks.Clear();
-                foreach (var row in Entries(payload["rows"]))
-                    if (StringValue(row["taskId"]) is { Length: > 0 } id) renderedTasks.Add(id);
+                if (!state.ShowingProjectLog)
+                    foreach (var row in Entries(payload["rows"]))
+                        if (StringValue(row["taskId"]) is { Length: > 0 } id) renderedTasks.Add(id);
                 await ExecuteAsync("window.workspace.apply(" + payload.ToJsonString() + ")");
                 state.Reveal = null;
             }
@@ -424,7 +487,8 @@ internal sealed class MainForm : Form
             var activeScope = items.FirstOrDefault(item => item.Key == state.Scope);
             scopeTitle.Text = activeScope is null ? L("All tasks", "全部任务") :
                 activeScope.Title + (activeScope.PeriodCount > 0 ? $"   {activeScope.PeriodCount}" : "");
-            var planItems = WorkspaceProjection.Periods(ledger, state, includeDropTargets: true);
+            RefreshProjectToolbar(ledger, activeScope);
+            var planItems = state.ShowingProjectLog ? [] : WorkspaceProjection.Periods(ledger, state, includeDropTargets: true);
             var periodSignature = state.Plan + "/" + state.Language + "/" + state.Dark +
                 string.Join("|", planItems.Select(p => $"{p.Key}:{p.Title}:{p.Count}"));
             if (force || renderedPeriods != periodSignature)
@@ -432,7 +496,7 @@ internal sealed class MainForm : Form
                 renderedPeriods = periodSignature;
                 FillPeriods(planItems);
             }
-            var yearItems = WorkspaceProjection.Years(ledger, state);
+            var yearItems = state.ShowingProjectLog ? [] : WorkspaceProjection.Years(ledger, state);
             var yearSignature = state.Language + "/" + state.Year + string.Join("|", yearItems.Select(y => $"{y.Year}:{y.Count}"));
             if (force || renderedYears != yearSignature)
             {
@@ -564,6 +628,12 @@ internal sealed class MainForm : Form
     internal async Task BeginDraftAsync()
     {
         if (!await FlushAsync()) return;
+        if (state.ShowingProjectLog)
+        {
+            workspace.Focus();
+            await ExecuteAsync("window.workspace.openProjectLogEditor()");
+            return;
+        }
         actions.BeginDraft();
         await RefreshAsync();
         if (state.Draft is { } draft)
@@ -716,9 +786,6 @@ internal sealed class MainForm : Form
         options.Text = L("Settings", "设置");
         addProject.Text = L("+  Project", "+  项目");
         addTag.Text = L("+  Tag", "+  标签");
-        searchHint.Text = L("Search tasks and attachments", "搜索任务和附件");
-        search.AccessibleName = searchHint.Text;
-        UpdateSearchHint();
         years.AccessibleName = L("Period year", "周期年份");
         foreach (var button in new[] { add, options, addProject, addTag }) StyleButton(button);
         tray.Visible = !smoke && (settings.CloseToTray || settings.Reminders);
@@ -729,6 +796,15 @@ internal sealed class MainForm : Form
     }
 
     private void UpdateSearchHint() => searchHint.Visible = !search.Focused && search.TextLength == 0;
+
+    private void SizeWindowChrome()
+    {
+        MinimumSize = LogicalToDeviceUnits(new Size(760, 490));
+        area.RowStyles[0].Height = LogicalToDeviceUnits(58);
+        searchBox.Height = LogicalToDeviceUnits(34);
+        SizeSearchBox();
+        LayoutProjectToolbar();
+    }
 
     private bool UpdateAdaptiveColumns()
     {
@@ -813,8 +889,12 @@ internal sealed class MainForm : Form
         scopeMenu.Items.Add(L("Remove…", "移除…"), null, async (_, _) => await SafeAsync(async () =>
         {
             if (!await FlushAsync()) return;
-            if (MessageBox.Show(this, L($"Remove “{current["name"]}”? Its tasks will stay in WeekStride.",
-                $"移除「{current["name"]}」？相关任务会保留。"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            var confirmation = isTag ? L($"Remove “{current["name"]}”? Its tasks will stay in WeekStride.",
+                $"移除「{current["name"]}」？相关任务会保留。") : L(
+                $"Remove “{current["name"]}”? Its log and roles will be deleted. Tasks will move to All tasks.",
+                $"移除「{current["name"]}」？项目日志和角色将被删除，任务移到「全部任务」。");
+            if (MessageBox.Show(this, confirmation, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             store.Update(ledger =>
             {
                 if (Find(ledger) is { } row) ((JsonArray)ledger[collection]!).Remove(row);
@@ -868,8 +948,8 @@ internal sealed class MainForm : Form
     {
         using var folder = new FolderBrowserDialog { Description = L("Choose a WeekStride backup folder", "选择 WeekStride 备份文件夹") };
         if (folder.ShowDialog(owner) != DialogResult.OK) return;
-        if (MessageBox.Show(owner, L("Restore this backup and replace the current tasks and attachments?",
-            "从此备份恢复并替换当前任务和附件？"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (MessageBox.Show(owner, L("Restore this backup and replace current tasks, attachments, project logs and roles?",
+            "从此备份恢复并替换当前任务、附件、项目日志和角色？"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         try
         {
             store.RestoreBackup(folder.SelectedPath);
@@ -960,6 +1040,8 @@ internal sealed class MainForm : Form
             tray.Dispose();
             trayMenu.Dispose();
             scopeMenu.Dispose();
+            roleMenu.Dispose();
+            projectTips.Dispose();
         }
         base.Dispose(disposing);
     }

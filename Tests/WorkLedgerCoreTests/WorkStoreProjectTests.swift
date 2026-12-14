@@ -3,6 +3,91 @@ import XCTest
 
 @MainActor
 final class WorkStoreProjectTests: XCTestCase {
+    func testProjectLogPreservesAttributionAndBackupRoundTrip() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-project-log-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try WorkStore(directory: root.appendingPathComponent("original"))
+        let project = try store.addProject(name: "Workspace")
+        XCTAssertNil(project.members)
+        XCTAssertNil(project.logEntries)
+        let oldBackup = root.appendingPathComponent("before-log.workledgerbackup")
+        XCTAssertEqual(store.data.schemaVersion, 1)
+        try store.exportBackup(to: oldBackup)
+
+        var member = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: " 开发 "))
+        let reviewer = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "评审"))
+        XCTAssertEqual(member.name, "开发")
+        let end = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        var entry = try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(
+            memberIDs: [reviewer.id.uuidString.lowercased(), "self", member.id.uuidString],
+            body: "Fixed build\nVerified deployment", steps: [" Run tests "],
+            links: [" https://github.com/example/repo/pull/1 "], endedAt: end
+        ))
+        XCTAssertNil(entry.startedAt)
+        XCTAssertEqual(entry.memberIDs, [reviewer.id.uuidString, "self", member.id.uuidString])
+        XCTAssertEqual(entry.steps, ["Run tests"])
+        XCTAssertEqual(entry.links, ["https://github.com/example/repo/pull/1"])
+        XCTAssertThrowsError(try store.deleteProjectMember(projectID: project.id, memberID: member.id)) { error in
+            guard case LedgerError.conflict = error else { return XCTFail("Expected an in-use member conflict") }
+        }
+        XCTAssertThrowsError(try store.deleteProjectMember(projectID: project.id, memberID: reviewer.id))
+
+        member.name = "曹同学"
+        try store.saveProjectMember(projectID: project.id, member: member)
+        entry.startedAt = end.addingTimeInterval(-3_600)
+        try store.saveProjectLogEntry(projectID: project.id, entry: entry)
+        let snapshot = store.data
+        XCTAssertEqual(snapshot.schemaVersion, 2)
+        let backup = root.appendingPathComponent("log.workledgerbackup")
+        try store.exportBackup(to: backup)
+        let backupJSON = backup.appendingPathComponent("data.json")
+        let windowsJSON = try String(contentsOf: backupJSON, encoding: .utf8)
+            .replacingOccurrences(of: reviewer.id.uuidString, with: reviewer.id.uuidString.lowercased())
+        try Data(windowsJSON.utf8).write(to: backupJSON, options: .atomic)
+        var inconsistent = snapshot
+        inconsistent.schemaVersion = 1
+        XCTAssertThrowsError(try WorkStore.exportBackup(snapshot: inconsistent, directory: store.directory,
+            to: root.appendingPathComponent("invalid.workledgerbackup")))
+        let restored = try WorkStore(directory: root.appendingPathComponent("restored"))
+        try restored.importBackup(from: backup)
+        XCTAssertEqual(restored.data, snapshot)
+        XCTAssertEqual(try WorkStore(directory: restored.directory).data, snapshot)
+        XCTAssertEqual(try restored.deleteProjectLogEntry(projectID: project.id, entryID: entry.id), entry)
+        XCTAssertEqual(try restored.deleteProjectMember(projectID: project.id, memberID: member.id), member)
+        XCTAssertEqual(try restored.deleteProjectMember(projectID: project.id, memberID: reviewer.id), reviewer)
+        XCTAssertEqual(restored.data.schemaVersion, 2)
+        try restored.importBackup(from: oldBackup)
+        XCTAssertEqual(restored.data.schemaVersion, 2)
+    }
+
+    func testInvalidProjectLogLeavesStoredDataUntouched() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-project-log-invalid-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try WorkStore(directory: directory)
+        let project = try store.addProject(name: "Project")
+        let secondProject = try store.addProject(name: "Separate")
+        let member = try store.saveProjectMember(projectID: secondProject.id, member: ProjectMember(name: "Separate member"))
+        let local = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "Local member"))
+        let original = store.data
+        let date = Date()
+        let entries = [
+            ProjectLogEntry(memberIDs: ["self", member.id.uuidString], body: "Cross-project attribution", endedAt: date),
+            ProjectLogEntry(memberIDs: [], body: "Missing participants", endedAt: date),
+            ProjectLogEntry(memberIDs: ["self", "self"], body: "Repeated self", endedAt: date),
+            ProjectLogEntry(memberIDs: [local.id.uuidString, local.id.uuidString.lowercased()], body: "Repeated member", endedAt: date),
+            ProjectLogEntry(memberIDs: ["not-a-uuid"], body: "Invalid member", endedAt: date),
+            ProjectLogEntry(body: " ", endedAt: date),
+            ProjectLogEntry(body: "Backwards dates", startedAt: date.addingTimeInterval(60), endedAt: date),
+            ProjectLogEntry(body: "Invalid link", links: ["file:///etc/hosts"], endedAt: date),
+            ProjectLogEntry(body: "Invalid link credentials", links: ["https://user@example.com/"], endedAt: date)
+        ]
+        for entry in entries {
+            XCTAssertThrowsError(try store.saveProjectLogEntry(projectID: project.id, entry: entry))
+        }
+        XCTAssertEqual(store.data, original)
+        XCTAssertEqual(try WorkStore(directory: directory).data, original)
+    }
+
     func testUnsupportedNativeDatesCannotBeSavedOrRestored() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-date-boundary-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -223,6 +223,7 @@ struct RootView: View {
     @AppStorage("appTimeFormat") private var timeFormat: AppTimeFormat = .system
     @State private var displaySetting = TaskDisplaySetting()
     @State private var selection: SidebarItem? = .all
+    @State private var projectLog = ProjectLogControls()
     @State private var search = ""
     @State private var showNewProject = false
     @State private var showNewTag = false
@@ -278,6 +279,13 @@ struct RootView: View {
         }
     }
 
+    private var isProjectScope: Bool {
+        if case .project = selection { return true }
+        return false
+    }
+
+    private var isShowingProjectLog: Bool { isProjectScope && projectLog.showing }
+
     private var workCycle: WorkCycle {
         AppWorkCycle.make(days: workCycleDays, weekStart: weekStart, anchorTimestamp: workCycleAnchor, unit: workCycleUnit)
     }
@@ -328,6 +336,7 @@ struct RootView: View {
         if slide != nil { listViewport.prepareNavigation() }
         withTransaction(transaction) {
             listSlide = slide
+            if selection != scope { projectLog = ProjectLogControls(horizontal: projectLog.horizontal) }
             if setting.details != displaySetting.details { editingRegistry.resetExpansion() }
             displaySetting = setting
             selection = scope
@@ -539,7 +548,7 @@ struct RootView: View {
                     if isHistory {
                         periodControls.padding(.top, 18)
                         Divider()
-                    } else {
+                    } else if !isShowingProjectLog {
                         TaskDragActivity { isDragging in
                             if (selection != .thisWeek && !isTimeSensitive) || isDragging {
                                 planningFilterControls(isDragging: isDragging)
@@ -548,7 +557,7 @@ struct RootView: View {
                         }
                     }
                     Group {
-                        if usesHTMLWorkspace {
+                        if usesHTMLWorkspace || isShowingProjectLog {
                             htmlTaskArea(rows: rows, isEmpty: visible.isEmpty)
                         } else {
                             nativeTaskArea(rows: rows, pageID: pageID, pageIsHistory: pageIsHistory,
@@ -556,7 +565,7 @@ struct RootView: View {
                         }
                     }.background {
                         TaskDragActivity { isDragging in
-                            TaskTabSwipeBoundary(enabled: !isHistory && !isTimeSensitive && selection != .thisWeek && !isDragging,
+                            TaskTabSwipeBoundary(enabled: !isShowingProjectLog && !isHistory && !isTimeSensitive && selection != .thisWeek && !isDragging,
                                                  reverseDirection: reverseTabSwipe, onSwipe: swipePlanFilter)
                         }
                     }
@@ -602,6 +611,15 @@ struct RootView: View {
         }
         .onReceive(store.$data) { data in
             receiveListStructure(TaskListStructure(data: data, search: search))
+            guard case .project(let id) = selection else { return }
+            guard let project = data.projects.first(where: { $0.id == id }) else {
+                setListLocation(.all, filter: .all)
+                return
+            }
+            if let memberID = UUID(uuidString: projectLog.memberID),
+               project.members?.contains(where: { $0.id == memberID }) != true {
+                projectLog.memberID = "all"
+            }
         }
         .onChange(of: currentContext) { _, _ in
             guard pendingListStructure != nil else { return }
@@ -702,17 +720,13 @@ struct RootView: View {
         if #available(macOS 26.0, *) {
             // Measure both controls together to keep native toolbar sizing stable.
             ToolbarItem(id: "taskScope", placement: .navigation) {
-                HStack(spacing: 4) {
-                    ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection, projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: hasPendingReminders)
-                    addTaskButton
-                }.accessibilityElement(children: .contain)
+                scopeControls(count: count, weekCount: weekCount, hasPendingReminders: hasPendingReminders)
             }.sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .navigation)
         } else {
             ToolbarItem(placement: .navigation) {
-                ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection, projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: hasPendingReminders)
+                scopeControls(count: count, weekCount: weekCount, hasPendingReminders: hasPendingReminders)
             }
-            ToolbarItem(placement: .navigation) { addTaskButton }
         }
         if #available(macOS 26.0, *) {
             ToolbarItem(id: "taskTools", placement: .automatic) { taskTools }
@@ -722,12 +736,105 @@ struct RootView: View {
         }
     }
 
+    private func scopeControls(count: Int, weekCount: Int, hasPendingReminders: Bool) -> some View {
+        HStack(spacing: 6) {
+            ScopeMenu(title: title, count: count, weekCount: weekCount, selection: scopeSelection,
+                      projects: listStructure.projects, tags: listStructure.tags, hasPendingReminders: hasPendingReminders)
+            if isProjectScope {
+                Divider().frame(height: 18).padding(.trailing, 5)
+                projectTab(log: false, label: L("我的任务"), image: "checklist")
+                projectTab(log: true, label: L("项目日志"), image: "book.closed")
+            }
+            if isShowingProjectLog {
+                HoverGlassButton(action: { requestLogAction(.addEntry) }) {
+                    Image(systemName: "plus").appFont(.system(size: 16, weight: .medium))
+                }
+                .accessibilityLabel(L("新增项目日志")).help(L("新增项目日志"))
+            } else { addTaskButton }
+        }.accessibilityElement(children: .contain)
+    }
+
+    private func projectTab(log: Bool, label: String, image: String) -> some View {
+        let selected = isShowingProjectLog == log
+        return Button {
+            guard !selected, !log || finishCurrentEdits() else { return }
+            clearSearchFocus()
+            projectLog.showing = log
+            projectLog.request = nil
+            dismissNavigationFeedback()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: image).accessibilityHidden(true)
+                Text(label).fixedSize()
+            }
+            .appFont(.system(size: 12, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .lineLimit(1).padding(.horizontal, 11).frame(minWidth: 98, minHeight: 30).fixedSize()
+            .background(Color.accentColor.opacity(selected ? 0.10 : 0), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(selected ? 0.24 : 0)))
+            .modifier(TaskToolbarSurface())
+        }
+        .buttonStyle(.plain).fixedSize().accessibilityIdentifier(log ? "project.log" : "project.tasks")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func requestLogAction(_ action: ProjectLogControls.Request.Action) {
+        clearSearchFocus()
+        projectLog.request = .init(action: action)
+    }
+
     private var taskTools: some View {
         HStack(spacing: 6) {
-            TaskDragActivity { isDragging in displayMenu.disabled(isDragging) }
-            ToolbarTaskSearchField(text: $search, focused: $searchFocused)
-                .help(L("搜索任务、备注和附件（⌘F），按 Esc 退出搜索输入"))
+            if isShowingProjectLog, case .project(let id) = selection {
+                HStack(spacing: 2) {
+                    logLayoutButton(horizontal: false, title: L("纵向列表"), icon: "list.bullet")
+                    logLayoutButton(horizontal: true, title: L("横向时间线"), icon: "rectangle.split.3x1")
+                }
+                .padding(2).modifier(TaskToolbarSurface())
+                logRoleMenu(listStructure.projects.first(where: { $0.id == id })?.members ?? [])
+                ToolbarTaskSearchField(text: $projectLog.search, focused: $searchFocused, logs: true)
+            } else {
+                TaskDragActivity { isDragging in displayMenu.disabled(isDragging) }
+                ToolbarTaskSearchField(text: $search, focused: $searchFocused)
+                    .help(L("搜索任务、备注和附件（⌘F），按 Esc 退出搜索输入"))
+            }
         }
+    }
+
+    private func logLayoutButton(horizontal: Bool, title: String, icon: String) -> some View {
+        let selected = projectLog.horizontal == horizontal
+        return Button { projectLog.horizontal = horizontal } label: {
+            Image(systemName: icon).appFont(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .frame(width: 27, height: 25)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(selected ? 1 : 0), in: Capsule())
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func logRoleMenu(_ members: [ProjectMember]) -> some View {
+        let current = members.first(where: { $0.id.uuidString == projectLog.memberID })
+        let label = current?.name ?? (projectLog.memberID == "self" ? L("我") : L("全部角色"))
+        return Menu {
+            Picker(L("按角色筛选"), selection: $projectLog.memberID) {
+                Text(L("全部角色")).tag("all")
+                Text(L("我")).tag("self")
+                ForEach(members) { member in Text(member.name).tag(member.id.uuidString) }
+            }.pickerStyle(.inline)
+            Divider()
+            Button(L("管理项目角色")) { requestLogAction(.manageMembers) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "person.2")
+                Text(label).lineLimit(1).frame(maxWidth: 74)
+                Image(systemName: "chevron.down").appFont(.caption2)
+            }
+            .appFont(.system(size: 12, weight: .medium)).padding(.horizontal, 9).frame(height: 29)
+            .modifier(TaskToolbarSurface())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(L("按角色筛选或管理角色"))
     }
 
     private func clearSearchFocus() {
@@ -937,10 +1044,11 @@ struct RootView: View {
                     isTimeSensitive: isTimeSensitive, timeFormat: timeFormat, cycle: workCycle),
                 onAction: handleHTMLTaskAction, nativeEditor: htmlNativeEditor,
                 draftStorage: draftStorage,
-                onFinishDraft: { finishHTMLDraft($0, follow: false, discardEmpty: true) }
+                onFinishDraft: { finishHTMLDraft($0, follow: false, discardEmpty: true) },
+                projectLog: projectLog, onProjectLogFilter: { projectLog.memberID = $0 }
             )
             .overlay {
-                if isEmpty && draft == nil { emptyState.frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if !isShowingProjectLog && isEmpty && draft == nil { emptyState.frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
         }
         .clipped()
@@ -1386,6 +1494,10 @@ struct RootView: View {
     }
 
     private func revealTask(_ id: UUID, animatedScroll: Bool = true) {
+        if projectLog.showing {
+            projectLog.showing = false
+            projectLog.request = nil
+        }
         if !usesHTMLWorkspace, listPageID.collapsesCompletedSection,
            store.data.tasks.contains(where: { $0.id == id && $0.completedAt != nil }) {
             completedSectionExpanded = true
@@ -1856,15 +1968,17 @@ struct RootView: View {
 private struct ToolbarTaskSearchField: View {
     @Binding var text: String
     @Binding var focused: Bool
+    var logs = false
     @Environment(\.appTextScale) private var textScale
     @Environment(\.locale) private var locale
 
     var body: some View {
         let _ = locale.identifier
         NativeTaskSearchField(text: $text, focused: $focused,
-                              placeholder: L("搜索任务"), accessibilityTitle: L("搜索任务、备注、附件"))
+                              placeholder: logs ? L("搜索日志") : L("搜索任务"),
+                              accessibilityTitle: logs ? L("搜索日志") : L("搜索任务、备注、附件"))
             .padding(.horizontal, 9)
-            .frame(width: min(232, 178 * textScale), height: max(29, 28 * textScale))
+            .frame(width: logs ? 146 : min(232, 178 * textScale), height: max(29, 28 * textScale))
             .modifier(TaskToolbarSurface(focused: focused))
     }
 }
@@ -2286,6 +2400,7 @@ private struct ScopeMenu: View {
                 }
                 if selection == .starred { Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityHidden(true) }
                 Text(title).appFont(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    .frame(maxWidth: 150, alignment: .leading)
                 if weekCount > 0 { ThisWeekBadge(count: weekCount) }
                 if count > 0 {
                     Text("\(count)").appFont(.callout.monospacedDigit()).foregroundStyle(.secondary)

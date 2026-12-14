@@ -17,12 +17,20 @@ enum LocalAPIWorkRoutes {
         if path[2] == "tags" { return try tags(request, path: path, query: query, store: store) }
         if path[2] == "projects" {
             if path.count == 3 { return try projects(request, query: query, store: store) }
+            if (5...6).contains(path.count), ["members", "logs"].contains(path[4]) {
+                let projectID = try uuid(path[3], field: "project ID")
+                guard let project = store.data.projects.first(where: { $0.id == projectID }) else { throw missing("Project not found.") }
+                let recordID = try path.count == 6 ? uuid(path[5], field: "record ID") : nil
+                return try path[4] == "members"
+                    ? projectMembers(request, query: query, project: project, recordID: recordID, store: store)
+                    : projectLogs(request, query: query, project: project, recordID: recordID, store: store)
+            }
             if path.count == 4 {
                 let id = try uuid(path[3], field: "project ID")
                 guard query.isEmpty else { throw invalid("This endpoint does not accept query parameters.") }
                 guard let project = store.data.projects.first(where: { $0.id == id }) else { throw missing("Project not found.") }
                 switch request.head.method {
-                case "GET": return try .json(project)
+                case "GET": return try .json(projectSummary(project))
                 case "PATCH":
                     let json = try LocalAPIJSON(request, allowed: ["name", "colorHex", "isArchived"])
                     guard !json.raw.isEmpty else { throw invalid("Provide at least one project field.") }
@@ -30,7 +38,7 @@ enum LocalAPIWorkRoutes {
                     let color = try json.string("colorHex", allowEmpty: false)
                     let archived = try json.bool("isArchived")
                     try validateProject(name: name, color: color)
-                    return try .json(store.updateProject(id: id, name: name, colorHex: color, isArchived: archived))
+                    return try .json(projectSummary(store.updateProject(id: id, name: name, colorHex: color, isArchived: archived)))
                 case "DELETE":
                     _ = try LocalAPIJSON(request, allowed: [], allowEmpty: true)
                     try LocalAPIJSON.flushEdits()
@@ -141,7 +149,7 @@ enum LocalAPIWorkRoutes {
             guard Set(query.keys).isSubset(of: ["status"]) else { throw invalid("Unknown project query parameter.") }
             let status = query["status"] ?? "all"
             guard ["all", "active", "archived"].contains(status) else { throw invalid("status must be all, active, or archived.") }
-            return try .json(store.data.projects.filter { status == "all" || $0.isArchived == (status == "archived") })
+            return try .json(store.data.projects.filter { status == "all" || $0.isArchived == (status == "archived") }.map(projectSummary))
         case "POST":
             guard query.isEmpty else { throw invalid("This endpoint does not accept query parameters.") }
             let json = try LocalAPIJSON(request, allowed: ["name", "colorHex"], required: ["name"])
@@ -151,6 +159,118 @@ enum LocalAPIWorkRoutes {
             return try .json(store.addProject(name: name, colorHex: color), status: 201)
         default: throw methodNotAllowed()
         }
+    }
+
+    private static func projectSummary(_ project: Project) -> Project {
+        var summary = project
+        summary.members = nil
+        summary.logEntries = nil
+        return summary
+    }
+
+    private static func projectMembers(_ request: LocalAPIRequest, query: [String: String], project: Project,
+                                       recordID: UUID?, store: WorkStore) throws -> LocalAPIResponse {
+        guard query.isEmpty else { throw invalid("This endpoint does not accept query parameters.") }
+        let members = project.members ?? []
+        guard let recordID else {
+            switch request.head.method {
+            case "GET": return try .json(members)
+            case "POST":
+                let json = try LocalAPIJSON(request, allowed: ["name"], required: ["name"])
+                let name = try json.string("name", allowEmpty: false)!
+                return try .json(store.saveProjectMember(projectID: project.id, member: ProjectMember(name: name)), status: 201)
+            default: throw methodNotAllowed()
+            }
+        }
+        guard var member = members.first(where: { $0.id == recordID }) else { throw missing("Project member not found.") }
+        switch request.head.method {
+        case "GET": return try .json(member)
+        case "PATCH":
+            let json = try LocalAPIJSON(request, allowed: ["name"], required: ["name"])
+            member.name = try json.string("name", allowEmpty: false)!
+            return try .json(store.saveProjectMember(projectID: project.id, member: member))
+        case "DELETE":
+            _ = try LocalAPIJSON(request, allowed: [], allowEmpty: true)
+            return try .json(store.deleteProjectMember(projectID: project.id, memberID: recordID))
+        default: throw methodNotAllowed()
+        }
+    }
+
+    private static func projectLogs(_ request: LocalAPIRequest, query: [String: String], project: Project,
+                                    recordID: UUID?, store: WorkStore) throws -> LocalAPIResponse {
+        let entries = project.logEntries ?? []
+        if recordID == nil, request.head.method == "GET" {
+            guard Set(query.keys).isSubset(of: ["memberID", "from", "to"]) else { throw invalid("Unknown project log query parameter.") }
+            let memberID = try query["memberID"].map { value -> String in
+                if value == "self" { return value }
+                let id = try uuid(value, field: "memberID")
+                guard project.members?.contains(where: { $0.id == id }) == true else { throw missing("Project member not found.") }
+                return id.uuidString
+            }
+            let start = try query["from"].map { try LocalAPIJSON.date($0, field: "from") }
+            let end = try query["to"].map { try LocalAPIJSON.date($0, field: "to") }
+            if let start, let end, start >= end { throw invalid("from must be earlier than to.") }
+            let matching = entries.filter { entry in
+                (memberID.map { entry.memberIDs.contains($0) } ?? true) && (start.map { entry.endedAt >= $0 } ?? true)
+                    && (end.map { entry.endedAt < $0 } ?? true)
+            }
+            return try .json(matching.sorted {
+                $0.endedAt == $1.endedAt ? $0.id.uuidString < $1.id.uuidString : $0.endedAt > $1.endedAt
+            })
+        }
+        guard query.isEmpty else { throw invalid("This endpoint does not accept query parameters.") }
+        let fields: Set<String> = ["memberIDs", "body", "steps", "links", "startedAt", "endedAt"]
+        guard let recordID else {
+            guard request.head.method == "POST" else { throw methodNotAllowed() }
+            let json = try LocalAPIJSON(request, allowed: fields, required: ["body", "endedAt"])
+            let entry = try logEntry(from: json, in: project)
+            return try .json(store.saveProjectLogEntry(projectID: project.id, entry: entry), status: 201)
+        }
+        guard let entry = entries.first(where: { $0.id == recordID }) else { throw missing("Project log entry not found.") }
+        switch request.head.method {
+        case "GET": return try .json(entry)
+        case "PATCH":
+            let json = try LocalAPIJSON(request, allowed: fields)
+            guard !json.raw.isEmpty else { throw invalid("Provide at least one project log field.") }
+            let updated = try logEntry(from: json, in: project, updating: entry)
+            return try .json(store.saveProjectLogEntry(projectID: project.id, entry: updated))
+        case "DELETE":
+            _ = try LocalAPIJSON(request, allowed: [], allowEmpty: true)
+            return try .json(store.deleteProjectLogEntry(projectID: project.id, entryID: recordID))
+        default: throw methodNotAllowed()
+        }
+    }
+
+    private static func logEntry(from json: LocalAPIJSON, in project: Project,
+                                 updating entry: ProjectLogEntry? = nil) throws -> ProjectLogEntry {
+        guard let body = try json.string("body", allowEmpty: false) ?? entry?.body else { throw invalid("body is required.") }
+        guard let endedAt = try json.contains("endedAt") ? json.date("endedAt") : entry?.endedAt else {
+            throw invalid("endedAt is required.")
+        }
+        var updated = entry ?? ProjectLogEntry(body: body, endedAt: endedAt)
+        updated.body = body
+        updated.endedAt = endedAt
+        if json.contains("memberIDs") {
+            guard let ids = try json.decode("memberIDs", as: [String].self), !ids.isEmpty else {
+                throw invalid("memberIDs must be a nonempty array of project member UUIDs or self.")
+            }
+            updated.memberIDs = ids
+            guard Set(updated.memberIDs).count == ids.count else { throw invalid("memberIDs cannot contain duplicates.") }
+            let known = Set((project.members ?? []).map(\.id))
+            for value in updated.memberIDs where value != "self" {
+                guard known.contains(try uuid(value, field: "memberIDs")) else { throw missing("Project member not found.") }
+            }
+        }
+        if json.contains("steps") {
+            guard let steps = try json.decode("steps", as: [String].self) else { throw invalid("steps must be an array of strings.") }
+            updated.steps = steps
+        }
+        if json.contains("links") {
+            guard let links = try json.decode("links", as: [String].self) else { throw invalid("links must be an array of strings.") }
+            updated.links = links
+        }
+        if json.contains("startedAt") { updated.startedAt = try json.date("startedAt") }
+        return updated
     }
 
     private static func tags(_ request: LocalAPIRequest, path: [String], query: [String: String], store: WorkStore) throws -> LocalAPIResponse? {

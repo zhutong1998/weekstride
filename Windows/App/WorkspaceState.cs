@@ -6,7 +6,22 @@ namespace WeekStride;
 
 public sealed class WorkspaceState
 {
-    public string Scope { get; set; } = "all";
+    public string Scope
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            ShowingProjectLog = false;
+            ProjectLogMemberID = "all";
+            ProjectLogSearch = "";
+        }
+    } = "all";
+    public bool ShowingProjectLog { get; set; }
+    public bool ProjectLogHorizontal { get; set; } = true;
+    public string ProjectLogMemberID { get; set; } = "all";
+    public string ProjectLogSearch { get; set; } = "";
     public string Plan { get; set; } = "all";
     public int Year { get; set; } = DateTime.Today.Year;
     public string Search { get; set; } = "";

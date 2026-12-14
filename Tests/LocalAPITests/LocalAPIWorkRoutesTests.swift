@@ -32,6 +32,96 @@ final class LocalAPIWorkRoutesTests: XCTestCase {
         }
     }
 
+    func testProjectLogRoutesValidateFilterAndRemoveRecords() async throws {
+        try withStore { store in
+            let project = try store.addProject(name: "Operations")
+            let otherProject = try store.addProject(name: "Other")
+            let path = "/v1/projects/\(project.id)"
+            let server = LocalAPIServer()
+            @MainActor func send(_ method: String, _ target: String, _ body: [String: Any]? = nil) throws -> LocalAPIResponse {
+                server.respond(to: try request(method, target, body: body), store: store)
+            }
+            let members = path + "/members"
+            let logs = path + "/logs"
+            let createdMember = try send("POST", members, ["name": " 开发 "])
+            XCTAssertEqual(createdMember.status, 201)
+            let member = try decode(ProjectMember.self, createdMember)
+            XCTAssertEqual(member.name, "开发")
+            XCTAssertEqual(try decode([ProjectMember].self, send("GET", members)), [member])
+            let memberPath = members + "/\(member.id)"
+            let reviewer = try decode(ProjectMember.self, send("POST", members, ["name": "评审"]))
+            let entry: [String: Any] = [
+                "memberIDs": [reviewer.id.uuidString.lowercased(), "self", member.id.uuidString],
+                "body": "Reviewed login.\nValidated the fix.",
+                "steps": ["Review change", "Test login"], "links": ["https://github.com/example/project/pull/42"],
+                "startedAt": "2026-12-14T09:00:00+08:00", "endedAt": "2026-12-14T10:30:00+08:00"
+            ]
+            let createdLog = try send("POST", logs, entry)
+            XCTAssertEqual(createdLog.status, 201)
+            let log = try decode(ProjectLogEntry.self, createdLog)
+            let response = try XCTUnwrap(JSONSerialization.jsonObject(with: createdLog.body) as? [String: Any])
+            XCTAssertEqual(response["memberIDs"] as? [String], [reviewer.id.uuidString, "self", member.id.uuidString])
+            XCTAssertNil(response["memberID"])
+            let logPath = logs + "/\(log.id)"
+            XCTAssertEqual(try decode(ProjectLogEntry.self, send("GET", logPath)), log)
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?memberID=self")), [log])
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?memberID=\(reviewer.id.uuidString.lowercased())")), [log])
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?memberID=\(member.id)&from=2026-12-14T02:30:00Z")), [log])
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?to=2026-12-14T02:30:00Z")), [])
+            XCTAssertEqual(try send("GET", "/v1/projects/\(otherProject.id)/logs/\(log.id)").status, 404)
+            XCTAssertEqual(try send("DELETE", memberPath).status, 409)
+            XCTAssertEqual(try send("DELETE", members + "/\(reviewer.id)").status, 409)
+            let otherLogs = "/v1/projects/\(otherProject.id)/logs"
+            let otherMember = try store.saveProjectMember(projectID: otherProject.id, member: ProjectMember(name: "Other member"))
+            let before = store.data
+            XCTAssertEqual(try send("POST", otherLogs, entry).status, 404)
+            XCTAssertEqual(try send("GET", otherLogs + "?memberID=\(member.id)").status, 404)
+            XCTAssertEqual(try send("PATCH", logPath, ["memberIDs": ["self", otherMember.id.uuidString]]).status, 404)
+            let invalidMemberLists: [Any] = [
+                NSNull(), "self", [String](), ["self", "self"], ["all"], [1], [NSNull()],
+                [member.id.uuidString, member.id.uuidString.lowercased()]
+            ]
+            for value in invalidMemberLists {
+                XCTAssertEqual(try send("PATCH", logPath, ["memberIDs": value]).status, 400)
+            }
+            XCTAssertEqual(try send("PATCH", logPath, ["memberID": "self"]).status, 400)
+            XCTAssertEqual(try send("POST", logs, ["body": "No end date", "endedAt": NSNull()]).status, 400)
+            XCTAssertEqual(try send("PATCH", logPath, ["body": NSNull()]).status, 400)
+            XCTAssertEqual(try send("PATCH", logPath, ["links": ["file:///private/test"]]).status, 400)
+            XCTAssertEqual(try send("PATCH", logPath, ["steps": NSNull()]).status, 400)
+            XCTAssertEqual(try send("PATCH", logPath, ["endedAt": NSNull()]).status, 400)
+            XCTAssertEqual(try send("PATCH", logPath, ["endedAt": "2026-12-13T23:59:00Z"]).status, 400)
+            XCTAssertEqual(try send("GET", logs + "?from=2026-12-14T02:00:00Z&to=2026-12-13T02:00:00Z").status, 400)
+            XCTAssertEqual(store.data, before)
+            XCTAssertEqual(try WorkStore(directory: store.directory).data, before)
+
+            let renamed = try decode(ProjectMember.self, send("PATCH", memberPath, ["name": "曹同学"]))
+            XCTAssertEqual(renamed.id, member.id)
+            XCTAssertEqual(renamed.name, "曹同学")
+            XCTAssertEqual(try decode(ProjectMember.self, send("GET", memberPath)), renamed)
+            let cleared = try decode(ProjectLogEntry.self, send("PATCH", logPath, ["startedAt": NSNull()]))
+            XCTAssertEqual(cleared.memberIDs, log.memberIDs)
+            let assigned = try decode(ProjectLogEntry.self, send("PATCH", logPath, ["memberIDs": [reviewer.id.uuidString.lowercased()]]))
+            XCTAssertEqual(assigned.memberIDs, [reviewer.id.uuidString])
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?memberID=self")), [])
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?memberID=\(member.id)")), [])
+            let edited = try decode(ProjectLogEntry.self, send("PATCH", logPath, ["memberIDs": ["self"]]))
+            XCTAssertEqual(edited.memberIDs, ["self"])
+            XCTAssertNil(edited.startedAt)
+            XCTAssertEqual(edited.endedAt, log.endedAt)
+            XCTAssertEqual(edited.body, log.body)
+            XCTAssertEqual(edited.steps, log.steps)
+            XCTAssertEqual(edited.links, log.links)
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs + "?memberID=self")), [edited])
+            let summary = try decode(Project.self, send("GET", path))
+            XCTAssertNil(summary.members)
+            XCTAssertNil(summary.logEntries)
+            XCTAssertEqual(try decode(ProjectMember.self, send("DELETE", memberPath)), renamed)
+            XCTAssertEqual(try decode(ProjectLogEntry.self, send("DELETE", logPath)), edited)
+            XCTAssertEqual(try decode([ProjectLogEntry].self, send("GET", logs)), [])
+        }
+    }
+
     func testTagLifecycleKeepsProjectsOtherTagsAndStarredState() throws {
         try withStore { store in
             let response = try route("POST", "/v1/tags", store: store, body: ["name": " Follow up ", "colorHex": "#ABCDEF"])

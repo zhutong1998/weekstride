@@ -1,19 +1,24 @@
 # WeekStride
 
-WeekStride is a local-first desktop task planner for macOS and Windows. Plan your current week, multi-week cycle, calendar month, or custom period. Read and edit task details, checklists, and attachments directly in your workspace.
+WeekStride is a local-first task planner and project log for macOS and Windows. Plan a week, a multi-week cycle, a calendar month, or a custom period. Switch from your tasks to a daily record of who did what, with the steps and links that explain the work.
 
 - **Focus on the current period.** See current commitments, unfinished work carried over from earlier plans, and tasks completed during this period. Review another period from the project tabs.
 - **Read and edit tasks directly in the list.** Full-detail cards keep instructions, steps, notes, attachments, and dates in view. Choose a multi-column layout or collapse cards to their titles.
+- **Keep a project log.** Record work once for everyone involved. Scroll across days to compare progress, with steps and links next to each entry.
 - **Organize work across projects.** Assign a task to a project, add multiple tags, and star it to surface it at the top of the list and in Starred tasks.
-- **Connect AI tools and scripts through a local API on macOS.** Tools you authorize can manage tasks, projects, attachments, settings, and backups through an optional token-protected API.
+- **Connect AI tools and scripts through a local API on macOS.** Tools you authorize can manage tasks, projects, members, logs, attachments, settings, and backups through an optional token-protected API.
 
-Your work stays on your computer. Open it offline and move a copy of your tasks and attachments between macOS and Windows with a WeekStride backup. [Download WeekStride](https://github.com/zhutong1998/weekstride/releases/latest).
+Your work stays on your computer. Work offline and move your tasks, project logs, and attachments between macOS and Windows with a WeekStride backup. [Download WeekStride](https://github.com/zhutong1998/weekstride/releases/latest).
 
 ## Screenshots
 
 ![WeekStride task board on macOS in a three-column layout](docs/images/task-board.png)
 
 *macOS task board with three columns and expanded details.*
+
+![Project log timeline showing six entries across three days with participants, steps, and links](docs/images/project-log.png)
+
+*The project log keeps related steps and links together. Scroll across days or filter by a participant to review their work.*
 
 ![WeekStride on Windows with the sidebar, current period tabs, and inline task details](docs/images/windows-workspace.png)
 
@@ -52,7 +57,7 @@ In **Settings → General → Work period**, choose one to four weeks, a calenda
 
 ### 2. Local API for AI tools and scripts on macOS
 
-The local API lets a trusted tool work with the same projects and records you see in the app. A script can query the current period's tasks, an AI tool can add a follow-up with notes and steps, or an automation can complete a task after its work succeeds. The API also covers project and task editing, planning, attachments, settings, managed backups, and confirmed backup restoration.
+The local API lets a trusted tool work with the same projects and records you see in the app. A script can query this period's tasks, add a follow-up with notes and steps, or [record a review with several participants](docs/API.md#record-shared-work-and-filter-by-participant) and link to the pull request. The API also covers planning, attachments, settings, managed backups, and confirmed backup restoration.
 
 There is no built-in AI provider or AI subscription in WeekStride. You choose the tool, enable the API manually, and supply its access token. The server listens only on the local loopback address; you can stop it or rotate the token from the app. Initial activation and macOS permission decisions remain under your control.
 
@@ -65,6 +70,16 @@ Full-detail mode displays each task's instructions, execution steps, notes, atta
 Use one, two, or three columns, or an adaptive layout, to review several tasks at once. Titles-only mode is an optional compact view with details available on expansion. Tasks can exist without a project. Period filter selections are remembered by workspace. The macOS app also remembers each project’s display mode.
 
 A file dropped onto a task becomes a local attachment copy, keeping the supporting material with the work across later reviews and recurring occurrences.
+
+### 4. Record project activity
+
+Open a project and switch from **My tasks** to **Project log**. The timeline opens at the latest entry. Swipe horizontally, use a horizontal wheel, or drag to move through days. Each day has its own column. Switch to the vertical list for a compact overview and expand a row for details.
+
+Choose **+** to record work. Select **Me**, one or more project members, or both. Add a multiline note, steps, and links such as GitHub pull requests. The start time is optional. The end time determines the day on which the entry appears. A shared entry appears once and matches a filter for any of its participants.
+
+Member names are local to the project. Adding a member does not send an invitation or share your data. Entries, members, and links are included in a WeekStride backup. On macOS, scripts can manage [project members and logs](docs/API.md#project-members-and-logs) through the local API.
+
+**Backup compatibility.** WeekStride 0.10.0 opens existing workspaces. Adding your first project member or log entry upgrades the saved data format. Use 0.10.0 or later on both computers when transferring these backups. Keep a backup from before the upgrade if you plan to return to an earlier version.
 
 ## Supporting choices
 
@@ -148,14 +163,14 @@ The legacy data identifier is retained for compatibility:
 
 ```text
 ~/Library/Application Support/local.workledger/
-  data.json       # Projects, tasks, and completion records
+  data.json       # Projects, members, logs, tags, tasks, and completion records
   attachments/    # Local attachment copies
   api-token       # Local API access token
   Backups/        # Safety copies created before restoring a backup
   APIBackups/     # Managed snapshots created through the local API
 ```
 
-A `.workledgerbackup` folder contains task data and referenced attachments, excluding the API token and application preferences. Restoring a backup replaces the current work data after creating a safety copy. Export a backup before uninstalling or moving to another computer. Import the folder from the receiving app’s backup settings. The backup includes task content, projects, tags, dates, completion history, and referenced attachment files. Set preferences such as work-cycle length again on the receiving computer.
+A `.workledgerbackup` folder contains task data and referenced attachments, excluding the API token and application preferences. Restoring a backup replaces the current work data after creating a safety copy. Export a backup before uninstalling or moving to another computer. Import the folder from the receiving app’s backup settings. The backup includes task content, projects, project logs and members, tags, dates, completion history, and referenced attachment files. Set preferences such as work-cycle length again on the receiving computer.
 
 Data and backups are not additionally encrypted; they rely on your operating system’s account permissions and disk protection. Removing an attachment reference currently leaves the stored file in place to protect history and recurring tasks. Exported backups include only files still referenced by tasks.
 
@@ -227,7 +242,7 @@ dotnet run --project Windows/Core.Tests/WeekStride.Core.Tests.csproj
 dotnet publish Windows/App/WeekStride.Windows.csproj -c Release -r win-x64 --self-contained true
 ```
 
-The Windows and macOS apps load the same bundled HTML, CSS, and JavaScript. Windows uses WinForms and WebView2. macOS uses SwiftUI and WebKit. The Windows CI job exercises the packaged executable in WebView2 and checks task creation, editing, navigation, moves, completion, and attachment backup recovery.
+The Windows and macOS apps load the same bundled HTML, CSS, and JavaScript. Windows uses WinForms and WebView2. macOS uses SwiftUI and WebKit. The Windows CI job exercises the packaged executable in WebView2 and checks task creation, editing, navigation, moves, completion, project logs, and attachment backup recovery.
 
 ## Contributing
 

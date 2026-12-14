@@ -394,7 +394,7 @@ final class AppServices: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let confirm = NSAlert()
         confirm.messageText = L("从备份恢复？")
-        confirm.informativeText = L("将以备份内容替换当前项目和任务。恢复前会保留当前数据的安全副本。请确认选择的是可信的工作清单备份。")
+        confirm.informativeText = L("将以备份内容替换当前项目、角色、项目日志和任务。恢复前会保留当前数据的安全副本。请确认选择的是可信的工作清单备份。")
         confirm.addButton(withTitle: L("恢复"))
         confirm.addButton(withTitle: L("取消"))
         guard confirm.runModal() == .alertFirstButtonReturn else { return }

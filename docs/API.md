@@ -1,6 +1,6 @@
 # WeekStride local API
 
-Use the local API to manage projects, tasks, plans, steps, attachments, settings, and backups from trusted scripts or AI tools. Enable it in **Settings → Local API** and copy the access token there. It is disabled by default and listens only on `http://127.0.0.1:18743`.
+Use the local API on macOS to manage projects, members, logs, tasks, plans, steps, attachments, settings, and backups from trusted scripts or AI tools. Enable it in **Settings → Local API** and copy the access token there. It is disabled by default and listens only on `http://127.0.0.1:18743`. Project members and logs require WeekStride 0.10.0 or later.
 
 The app must remain running. Closing its main window can leave it running in the menu bar; quitting stops the API. Initial activation, retrieving a new token, notification permission, and test notifications require the app UI. Login-item registration may require approval in macOS Settings.
 
@@ -18,7 +18,7 @@ curl --header 'Authorization: Bearer YOUR_TOKEN' \
   'http://127.0.0.1:18743/v1/capabilities'
 ```
 
-`GET /health` returns `{"status":"ok"}`. `GET /v1/capabilities` returns the API version, routes, date conventions, limits, and system actions that require the UI. `GET /v1` is also a discovery endpoint. Query discovery again when updating the app.
+`GET /health` returns `{"status":"ok"}`. `GET /v1/capabilities` and `GET /v1` return the same API version, routes, date conventions, limits, and system actions that require the UI. To check for project log support, look for `/v1/projects/{projectID}/members` and `/v1/projects/{projectID}/logs` in `routes`. The API version remains `1`.
 
 The examples below use this optional shell helper. Replace the token locally; never commit a real token:
 
@@ -61,7 +61,7 @@ Replace identifiers such as `PROJECT_ID`, `TASK_ID`, `STEP_ID`, `ATTACHMENT_ID`,
 
 Names must contain non-whitespace text and are trimmed when saved. `colorHex` defaults to `3478F6` and accepts six hexadecimal digits, optionally prefixed by `#`. `isArchived` is a boolean; PATCH it to `true` to archive or `false` to restore.
 
-Deleting a project **keeps its tasks**, including completed records, and removes their project assignment. It does not delete task text or files. Assigning a task to an archived project is rejected with `409`; restore the project first.
+Deleting a project removes its members and project log entries. Its tasks and files stay available, and the tasks become unassigned. Assigning a task to an archived project returns `409`. Archived projects still support editing members and logs.
 
 ```bash
 api '/v1/projects' --request POST \
@@ -71,6 +71,70 @@ api '/v1/projects' --request POST \
 api '/v1/projects/PROJECT_ID' --request PATCH \
   --header 'Content-Type: application/json' \
   --data '{"isArchived":true}'
+```
+
+## Project members and logs
+
+A project member represents a person or role within one project. The built-in **Me** uses the literal `"self"` and does not appear in the member list. Project lists, reads, and updates omit members and logs. Use the following endpoints to access them.
+
+| Method | Endpoint | Request / result |
+|---|---|---|
+| GET | `/v1/projects/PROJECT_ID/members` | List the project's members |
+| POST | `/v1/projects/PROJECT_ID/members` | `{"name":"Reviewer"}` returns the new member with `201`. Names must be nonblank and at most 120 UTF-8 bytes after trimming |
+| GET | `/v1/projects/PROJECT_ID/members/MEMBER_ID` | One member with `id` and `name` |
+| PATCH | `/v1/projects/PROJECT_ID/members/MEMBER_ID` | Supply a new `name` |
+| DELETE | `/v1/projects/PROJECT_ID/members/MEMBER_ID` | Returns the removed member or `409` if any log entry still refers to them |
+| GET | `/v1/projects/PROJECT_ID/logs` | List log entries, newest end time first, with optional filters |
+| POST | `/v1/projects/PROJECT_ID/logs` | Supply `body`, `endedAt`, and any other fields below. Returns the record with `201` |
+| GET | `/v1/projects/PROJECT_ID/logs/LOG_ID` | One log entry |
+| PATCH | `/v1/projects/PROJECT_ID/logs/LOG_ID` | Supply one or more editable fields |
+| DELETE | `/v1/projects/PROJECT_ID/logs/LOG_ID` | Returns the removed entry |
+
+| Field | Type / behavior |
+|---|---|
+| `body` | Nonblank text up to 40,000 UTF-8 bytes. Line breaks are preserved |
+| `memberIDs` | Nonempty array of distinct project member UUIDs, `"self"` for you, or both. Defaults to `["self"]` on creation |
+| `steps` | Up to 100 ordered nonblank strings of at most 1,000 UTF-8 bytes each. Defaults to `[]` |
+| `links` | Up to 30 absolute HTTP or HTTPS URLs without credentials, each up to 2,048 UTF-8 bytes. Defaults to `[]` |
+| `startedAt` | ISO 8601 date-time at or before the end date. Use `null` to clear |
+| `endedAt` | Required ISO 8601 date-time |
+
+PATCH replaces each supplied array in full and preserves omitted fields. Use `["self"]` to assign the entry only to yourself. Use `[]` to clear `steps` or `links`. Steps and links are trimmed before validation. Each request must fit the 64 KiB JSON limit. DELETE accepts an empty body or `{}`.
+
+The API returns `400` if `memberIDs` is `null`, empty, or contains duplicate IDs. UUIDs are compared case-insensitively and returned in the supplied order. A member UUID missing from this project returns `404` on write or filter. Before deleting a member, remove their ID from every entry, including shared ones.
+
+### Record shared work and filter by participant
+
+Replace `REVIEWER_ID` and `TESTER_ID` with two member UUIDs from the same project. This example records an overnight review and then adds the tester to the same entry. Use the `id` from POST as `LOG_ID`.
+
+```bash
+api '/v1/projects/PROJECT_ID/members'
+
+api '/v1/projects/PROJECT_ID/logs' --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "memberIDs":["self","REVIEWER_ID"],
+    "body":"Reviewed the login change.\nConfirmed the fix.",
+    "steps":["Review the changes","Test login"],
+    "links":["https://github.com/example/project/pull/42"],
+    "startedAt":"2026-12-13T23:45:00+08:00",
+    "endedAt":"2026-12-14T00:30:00+08:00"
+  }'
+
+api '/v1/projects/PROJECT_ID/logs/LOG_ID' --request PATCH \
+  --header 'Content-Type: application/json' \
+  --data '{"memberIDs":["self","REVIEWER_ID","TESTER_ID"]}'
+```
+
+The timeline groups entries by the local day of `endedAt`. For a daily digest, pass `from` (inclusive) and `to` (exclusive) in the desired time zone. If both are present, `from` must precede `to`. At UTC+08:00 the entry above belongs to December 14.
+
+Filter with a single `memberID` query parameter. The shared entry appears once whether you select `TESTER_ID`, `REVIEWER_ID`, or `self`. Omit the parameter to include everyone.
+
+```bash
+api '/v1/projects/PROJECT_ID/logs' --get \
+  --data-urlencode 'memberID=TESTER_ID' \
+  --data-urlencode 'from=2026-12-14T00:00:00+08:00' \
+  --data-urlencode 'to=2026-12-15T00:00:00+08:00'
 ```
 
 ## Tags
@@ -392,12 +456,12 @@ api '/v1/backups' --request POST
 api '/v1/backups/BACKUP_ID' --output weekstride-backup.json
 ```
 
-The exported envelope has exactly this structure:
+The portable format stays `weekstride-backup-v1`. Adding the first member or log entry upgrades `data.schemaVersion` to `2`. Each project can then contain `members` and `logEntries`, including all participant IDs. Use a WeekStride release with project log support to restore these backups. A new empty ledger still uses schema version 1.
 
 ```json
 {
   "format": "weekstride-backup-v1",
-  "data": {"schemaVersion":1,"projects":[],"tasks":[]},
+  "data": {"schemaVersion":1,"projects":[],"tasks":[],"tags":[]},
   "attachments": []
 }
 ```
@@ -428,7 +492,7 @@ api '/v1/backups/import' --request POST \
   --data-binary @backup-import.json
 ```
 
-Both restore forms return `{"restored":true}`. **Import restores immediately; it is not an upload-only operation.** They replace projects, tasks, and completion history after validating the ledger and all referenced files and creating a safety copy in `Backups`. Existing attachment contents with a conflicting stored name cause a conflict instead of being overwritten. API tokens, application preferences, and managed-backup records are not replaced by the imported ledger.
+Both restore forms return `{"restored":true}`. **Import restores immediately.** Both replace projects, members, project logs, tags, tasks, and completion history after validating the ledger and all referenced files and creating a safety copy in `Backups`. Existing attachment contents with a conflicting stored name cause a conflict instead of being overwritten. API tokens, application preferences, and managed-backup records are not replaced by the imported ledger.
 
 Import requires `format`, `data`, `attachments`, and `confirm`. Attachment entries must be unique, referenced by the ledger, complete for every referenced stored name, and match recorded byte sizes. Unknown attachment fields, unsafe names, duplicate files, invalid Base64, invalid graph links, and symbolic links are rejected. Deleting a managed backup deletes that snapshot only, not current work data.
 
@@ -450,7 +514,7 @@ Base64 and JSON add overhead: a backup that fits the decoded budget may still ex
 | Status | Meaning |
 |---|---|
 | `200` | Successful query or mutation |
-| `201` | Project, task, step, attachment, restored task, or managed backup created |
+| `201` | Project, member, log entry, task, step, attachment, restored task, or managed backup created |
 | `202` | API stop or token rotation accepted; action follows response delivery |
 | `400` | Invalid fields, dates, JSON, query parameters, pending edits, or unavailable application action |
 | `401` | Missing or invalid Bearer token |

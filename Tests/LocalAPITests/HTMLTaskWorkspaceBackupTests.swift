@@ -13,7 +13,7 @@ final class HTMLTaskWorkspaceBackupTests: XCTestCase {
         let task = WorkTask(title: "Saved title")
         try store.saveTask(task)
 
-        try await withHTMLTaskWorkspace(store: store, task: task) { browser in
+        try await withHTMLTaskWorkspace(store: store, task: task) { browser, _ in
             let cleared = try await evaluate("""
                 (() => {
                     document.querySelector('.field[data-field=title]').click();
@@ -90,7 +90,7 @@ final class HTMLTaskWorkspaceDragTests: XCTestCase {
                 delivered.fulfill()
             default: break
             }
-        }) { browser in
+        }) { browser, _ in
             let editingChecks = try await evaluate("""
                 (() => {
                     const handler = window.webkit.messageHandlers.workspace;
@@ -129,15 +129,132 @@ final class HTMLTaskWorkspaceDragTests: XCTestCase {
     }
 }
 
+final class HTMLProjectLogTests: XCTestCase {
+    @MainActor
+    func testProjectLogEditorSavesAndRefreshesFromLocalAPI() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-HTMLLog-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try WorkStore(directory: directory)
+        let project = try store.addProject(name: "Example site")
+        let member = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "开发"))
+        let reviewer = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "Reviewer"))
+        let task = WorkTask(projectID: project.id, title: "My task")
+        try store.saveTask(task)
+        let savedTasks = store.data.tasks
+
+        try await withHTMLTaskWorkspace(store: store, task: task, scope: .project(project.id)) { browser, display in
+            display(ProjectLogControls(showing: true, request: .init(action: .addEntry)))
+            try await waitForHTML("#project-log-dialog[open] #project-log-editor form", in: browser)
+            _ = try await evaluate("""
+                (() => {
+                    const form = document.querySelector('#project-log-editor form');
+                    form.querySelector('.log-pick[data-member-id="\(member.id)"]').click();
+                    form.querySelector('.log-pick[data-member-id="\(reviewer.id)"]').click();
+                    form.elements.body.value = 'Reviewed changes.\\nRecorded follow-up.';
+                    form.querySelector('.log-add-step').click();
+                    const steps = form.querySelectorAll('[name=step]');
+                    steps[0].value = 'Review code\\nincluding tests';
+                    steps[1].value = 'Run checks';
+                    form.elements.link.value = 'https://github.com/example/project/pull/1';
+                    form.requestSubmit();
+                })()
+                """, in: browser)
+            try await waitForHTML(".board .log-record .log-actor:nth-child(3)", in: browser)
+            let entry = try XCTUnwrap(store.data.projects.first?.logEntries?.first)
+            XCTAssertEqual(entry.memberIDs, ["self", member.id.uuidString, reviewer.id.uuidString])
+            XCTAssertEqual(entry.body, "Reviewed changes.\nRecorded follow-up.")
+            XCTAssertEqual(entry.steps, ["Review code\nincluding tests", "Run checks"])
+            XCTAssertEqual(entry.links, ["https://github.com/example/project/pull/1"])
+            XCTAssertNil(entry.startedAt)
+            try await waitForHTML("#project-log-dialog:not([open])", in: browser)
+            _ = try await evaluate("""
+                document.querySelector('.log-more').click();
+                document.querySelector('.log-edit').click();
+                document.querySelector('#project-log-editor [name=body]').value = 'Unsaved changes';
+                """, in: browser)
+            let payload = Data(#"{"body":"Updated from the local API"}"#.utf8)
+            let request = LocalAPIRequest(head: LocalAPIRequestHead(method: "PATCH",
+                target: "/v1/projects/\(project.id)/logs/\(entry.id)", headers: ["content-type": "application/json"],
+                bodyLength: payload.count, headerLength: 0), body: payload)
+            XCTAssertEqual(try LocalAPIWorkRoutes.respond(to: request, store: store, firstWeekday: 2)?.status, 200)
+            try await waitForHTML(".board .log-record h3", containing: "Updated from the local API", in: browser)
+            _ = try await evaluate("document.querySelector('#project-log-editor form').requestSubmit()", in: browser)
+            try await waitForHTML("#project-log-dialog[open] #project-log-status:not(:empty)", in: browser)
+            let draft = try await evaluate("document.querySelector('#project-log-editor [name=body]').value", in: browser)
+            XCTAssertEqual(draft as? String, "Unsaved changes")
+            XCTAssertEqual(store.data.projects.first?.logEntries?.first?.body, "Updated from the local API")
+            display(ProjectLogControls())
+            try await waitForHTML("#scroller:not([hidden]) .field[data-field=title]", in: browser)
+            XCTAssertEqual(store.data.tasks, savedTasks)
+        }
+    }
+
+    @MainActor
+    func testLogTimelineScrollsWholeDaysAndFiltersSharedEntriesOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-Timeline-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try WorkStore(directory: directory)
+        let project = try store.addProject(name: "Review")
+        let member = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "开发"))
+        let task = WorkTask(projectID: project.id, title: "Task")
+        try store.saveTask(task)
+        let end = Date()
+        for offset in 0..<6 {
+            let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -offset, to: end))
+            try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(
+                memberIDs: offset == 0 ? ["self", member.id.uuidString] : ["self"],
+                body: "Entry \(offset)\nBody", steps: ["Check \(offset)"], endedAt: date))
+        }
+        try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(body: "Follow-up", endedAt: end))
+        try await withHTMLTaskWorkspace(store: store, task: task, scope: .project(project.id)) { browser, display in
+            display(ProjectLogControls(showing: true))
+            try await waitForHTML(".board .daygroup:nth-child(6) .log-record:nth-child(2)", in: browser)
+            let moved = try await evaluate("""
+                (() => {
+                    const board = document.querySelector('#project-log-records');
+                    const last = board.lastElementChild;
+                    const header = last.querySelector('.daytitle'), card = last.querySelector('.log-record');
+                    const left = el => el.getBoundingClientRect().left;
+                    const oldTitle = left(header), oldCard = left(card);
+                    if (board.scrollLeft < 75 || Math.abs(board.scrollWidth - board.clientWidth - board.scrollLeft) > 2) return false;
+                    board.scrollLeft -= 73;
+                    return Math.abs(left(header) - oldTitle - 73) < 2 && Math.abs(left(card) - oldCard - 73) < 2;
+                })()
+                """, in: browser)
+            XCTAssertEqual(moved as? Bool, true)
+            display(ProjectLogControls(showing: true, horizontal: false, memberID: member.id.uuidString, search: "Check 0"))
+            try await waitForHTML("#project-log-records:not(.board) .log-record:only-child .log-headline", containing: "Entry 0", in: browser)
+            let visible = try await evaluate("""
+                document.querySelector('.log-headline').click();
+                document.querySelectorAll('.log-record').length === 1 && document.querySelector('.log-details').textContent.includes('Body')
+                """, in: browser)
+            XCTAssertEqual(visible as? Bool, true)
+            display(ProjectLogControls(showing: true, request: .init(action: .manageMembers)))
+            try await waitForHTML("#project-log-dialog[open] #project-log-members form [name=name]", in: browser)
+        }
+    }
+
+    @MainActor
+    private func waitForHTML(_ selector: String, containing text: String = "", in browser: WKWebView) async throws {
+        for _ in 0..<100 {
+            let value = try await evaluate("document.querySelector('\(selector)')?.textContent?.includes('\(text)') === true", in: browser)
+            if value as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Timed out waiting for \(selector) with text \(text)")
+        throw CocoaError(.coderValueNotFound)
+    }
+}
+
 @MainActor
-private func withHTMLTaskWorkspace(store: WorkStore, task: WorkTask, draft: WorkTask? = nil,
+private func withHTMLTaskWorkspace(store: WorkStore, task: WorkTask, draft: WorkTask? = nil, scope: SidebarItem = .all,
                                    observe: @escaping ([String: Any]) -> Void = { _ in },
-                                   test: (HTMLTaskWorkspace.Browser) async throws -> Void) async throws {
+                                   test: (HTMLTaskWorkspace.Browser, (ProjectLogControls) -> Void) async throws -> Void) async throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 360), styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
-    let presentation = HTMLTaskPresentation(page: TaskListPageID(scope: .all, filter: .all), slide: nil, effect: .none,
+    let presentation = HTMLTaskPresentation(page: TaskListPageID(scope: scope, filter: .all), slide: nil, effect: .none,
         reduceMotion: true, columns: 1, textScale: 1, detailsMode: .expanded, language: "en", dark: false, draft: draft,
         planningToday: Date(), weekStart: 2, isHistory: false, emptyTitle: "", emptyDetail: "", reveal: nil)
     let workspace = HTMLTaskWorkspace(store: store, rows: ([task] + (draft.map { [$0] } ?? [])).map { .task($0, nil) }, presentation: presentation,
@@ -168,7 +285,11 @@ private func withHTMLTaskWorkspace(store: WorkStore, task: WorkTask, draft: Work
         try await Task.sleep(for: .milliseconds(25))
     }
     guard cardReady else { return XCTFail("The hidden WKWebView did not render the fixture task") }
-    try await test(browser)
+    try await test(browser) { controls in
+        var update = workspace
+        update.projectLog = controls
+        coordinator.update(update)
+    }
 }
 
 @MainActor

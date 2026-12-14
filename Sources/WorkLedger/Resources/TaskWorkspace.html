@@ -225,6 +225,284 @@
   #empty, .empty { margin: 42px 24px; text-align: center; color: var(--muted); }
   .empty h2 { margin: 0 0 6px; color: var(--text); font-size: 1.2rem; }
   .empty p { margin: 0; }
+  #project-log {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    --log-pad: clamp(16px, 2.3vw, 26px);
+    --log-canvas: #fff;
+    --log-line: #dfe3e9;
+    --log-soft: #f1f3f6;
+    --log-hover: #f8faff;
+    --log-secondary: #4e5663;
+    --log-muted: #707987;
+    --log-accent: #1765ce;
+    --log-selected: #e7f0ff;
+    --log-ring: #c5dbff;
+    --log-avatar: #daebff;
+    --log-initial: #1465c2;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5; -webkit-font-smoothing: antialiased;
+  }
+  .dark #project-log {
+    --log-canvas: #1e1e1e;
+    --log-line: #41444b;
+    --log-soft: #31343a;
+    --log-hover: #262e39;
+    --log-secondary: #c7cbd3;
+    --log-muted: #a3adbc;
+    --log-accent: #7cb4ff;
+    --log-selected: #203755;
+    --log-ring: #395b86;
+    --log-avatar: #253e59;
+    --log-initial: #94caff;
+  }
+  #project-log :is(h2, h3, p) { margin: 0; }
+  #project-log button:not(:disabled) { cursor: pointer; }
+  #project-log button:disabled { opacity: .5; }
+  #project-log .icon-button { font-size: 1.25rem; color: var(--log-muted); }
+  #project-log-records {
+    position: relative; flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-anchor: none;
+    padding: 0 var(--log-pad) 28px; overscroll-behavior: contain; container-type: inline-size;
+  }
+  #project-log-records:focus-visible { outline: 2px solid var(--log-ring); outline-offset: -2px; }
+  .daygroup { padding-top: 18px; }
+  .daygroup + .daygroup { padding-top: 22px; }
+  .daytitle, .log-byline, .log-actor, .log-links, .log-actions, .log-member, .log-line, .log-picks, .log-field-head {
+    display: flex; align-items: center; gap: 9px;
+  }
+  .daytitle { margin-bottom: 10px; color: var(--log-muted); font-size: .96rem; }
+  .daytitle h2 { font-size: 1.23rem; font-weight: 650; color: var(--text); letter-spacing: -.02em; }
+  .daytitle .log-today { font-size: .85rem; padding: 1px 8px; border-radius: 16px; font-weight: 600; color: var(--log-accent); background: var(--log-selected); }
+  .daytitle .log-count::before { content: "•"; margin-right: 9px; opacity: .5; }
+  .daybox { border: 1px solid var(--log-line); border-radius: 14px; }
+  .log-record { min-width: 0; overflow-wrap: anywhere; transition: background-color .14s, border-color .14s; }
+  .log-record + .log-record { border-top: 1px solid var(--line); }
+  .log-record:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+  .log-record:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+  .log-record:is(:hover, .opened) { background: var(--log-hover); }
+  .log-byline {
+    display: grid; grid-template-columns: 7.2rem minmax(0, 1fr) 5.8rem 10rem 9.6rem 24px 24px;
+    padding: 0 13px 0 17px; min-height: 57px;
+  }
+  .log-actors { display: flex; align-items: center; min-width: 0; flex-wrap: wrap; gap: 4px; }
+  .log-actor {
+    min-width: 0; justify-self: start; max-width: 100%; font-size: 1.04rem; font-weight: 560; border-radius: 8px;
+  }
+  .log-actor span:last-child, .log-summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .log-actor:hover, .log-actor[aria-pressed="true"], .log-headline:hover { color: var(--log-accent); }
+  .log-avatar {
+    display: inline-grid; place-items: center; flex: none; border-radius: 50%; width: 2.2rem; height: 2.2rem;
+    background: var(--log-avatar); color: var(--log-initial); font-size: .98rem; font-weight: 610;
+  }
+  .log-avatar .icon { font-size: 1.24rem; }
+  .log-actors.many { gap: 3px; }
+  .log-actors.many .log-actor { gap: 4px; font-size: .94rem; }
+  .log-actors.many .log-avatar { width: 1.67rem; height: 1.67rem; font-size: .9rem; }
+  .log-actors.many .log-avatar .icon { font-size: 1.07rem; }
+  .log-actors.many .log-actor[aria-pressed="true"] .log-avatar { box-shadow: 0 0 0 1.5px var(--blue); }
+  #project-log-records:not(.board) .log-record:not(.opened) .log-actors.many .log-actor span:last-child { display: none; }
+  .opened .log-actors.many { flex-direction: column; align-items: start; padding-block: 7px; }
+  .log-avatar.green { --log-avatar: #d7f2ec; --log-initial: #00755f; }
+  .log-avatar.purple { --log-avatar: #eee6ff; --log-initial: #7449bf; }
+  .log-avatar.gold { --log-avatar: #fff0d9; --log-initial: #975105; }
+  .dark .log-avatar.green { --log-avatar: #21463d; --log-initial: #8be0c9; }
+  .dark .log-avatar.purple { --log-avatar: #413359; --log-initial: #cfb0ff; }
+  .dark .log-avatar.gold { --log-avatar: #50391e; --log-initial: #ffc990; }
+  .log-headline {
+    min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    letter-spacing: -.01em; font-size: 1.11rem; font-weight: 550; padding: 13px 0; line-height: 1.7;
+  }
+  .opened .log-headline { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .log-expand .icon { transform: rotate(90deg); }
+  .opened .log-expand .icon { transform: rotate(-90deg); color: var(--blue); }
+  .log-time { font-variant-numeric: tabular-nums; font-size: .95rem; color: var(--log-muted); text-align: right; }
+  .log-details { padding: 0 46px 21px calc(7.2rem + 26px); }
+  .log-details .log-time { display: none; text-align: left; margin-bottom: 6px; }
+  .log-details .log-time:only-child { display: block; margin: 0; }
+  .log-details p { white-space: pre-wrap; color: var(--log-secondary); font-size: 1.06rem; line-height: 1.68; }
+  .log-steps { margin: 10px 0 0; padding: 0; color: var(--log-secondary); list-style: none; counter-reset: step; }
+  .log-steps li { display: flex; align-items: baseline; gap: 9px; white-space: pre-wrap; counter-increment: step; }
+  .log-steps li + li { margin-top: 6px; }
+  .log-steps li::before, .log-lines.steps .log-line::before {
+    content: counter(step); display: inline-grid; place-items: center; border-radius: 50%; flex: none;
+    min-width: 1.35rem; height: 1.35rem; font-size: .85rem; background: var(--log-soft); color: var(--log-muted);
+  }
+  .log-links { flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+  .log-link, .log-summary {
+    display: inline-flex; align-items: center; gap: 6px; justify-self: start; max-width: 100%; min-width: 0;
+    font-size: .94rem; font-weight: 510; padding: 4px 8px; text-align: left; color: var(--log-accent);
+    background: var(--log-selected); border: 1px solid transparent; border-radius: 8px;
+  }
+  .log-link { border-color: var(--log-ring); background: color-mix(in srgb, var(--log-selected) 52%, transparent); }
+  .log-link span, .log-pick span:last-child, .log-member strong {
+    min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .log-link .icon, .log-summary .icon { font-size: 1.15rem; }
+  .log-link .icon:last-child { font-size: .87rem; opacity: .75; }
+  .log-summary small { padding-left: 5px; border-left: 1px solid var(--log-ring); }
+  .log-summary.log-step-count { padding-inline: 3px; background: none; color: var(--log-muted); white-space: nowrap; }
+  .log-github { background: var(--log-soft); color: var(--log-secondary); border-color: var(--line); }
+  .log-link:hover, .log-summary:hover { background: var(--log-ring); }
+  .log-placeholder { flex: 1; display: grid; align-content: center; justify-items: center; min-height: min(300px, 100%); gap: 15px; color: var(--log-muted); }
+  .log-placeholder > .icon { font-size: 2.3rem; }
+  .log-placeholder h2 { font-size: 1.1rem; font-weight: 500; }
+
+  /* Every day's heading and cards move together. Only long days scroll vertically. */
+  #project-log-records.board {
+    --log-gap: calc(var(--log-pad) + 1px); display: flex; gap: var(--log-gap); padding: 0;
+    overflow-x: auto; overflow-y: hidden; cursor: grab; scrollbar-width: none;
+    -webkit-user-select: none; user-select: none;
+  }
+  .board::-webkit-scrollbar, .board .daybox::-webkit-scrollbar { display: none; }
+  .board .daygroup {
+    --cols: 3; min-width: 0; display: flex; flex-direction: column; padding-top: 0;
+    flex: 0 0 calc((100% - 2 * var(--log-pad) - (var(--cols) - 1) * var(--log-gap)) / var(--cols));
+  }
+  .board .daygroup:first-child { margin-left: var(--log-pad); }
+  .board .daygroup:last-child { margin-right: var(--log-pad); }
+  .board .daytitle { position: relative; isolation: isolate; flex: none; min-height: 70px; gap: 8px; margin: 0; }
+  .board .daytitle::before {
+    content: ""; position: absolute; left: 0; right: calc(0px - var(--log-gap)); top: 50%;
+    height: 1px; background: var(--log-line); z-index: -1;
+  }
+  .board .daygroup:last-child .daytitle::before { right: 4px; }
+  .board .daygroup:last-child .daytitle::after {
+    content: ""; position: absolute; right: 0; width: 7px; height: 7px; top: calc(50% - 3px);
+    border-radius: 50%; background: color-mix(in srgb, var(--log-line) 74%, var(--log-muted));
+  }
+  .board .daytitle h2 {
+    font-size: 1.08rem; display: flex; align-items: center; gap: 9px; border-radius: 20px;
+    padding: 6px 13px 6px 11px; background: var(--log-soft); line-height: 1.54rem; letter-spacing: -.01em;
+  }
+  .board .daytitle h2::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #98a6ba; }
+  .board .daytitle small { font-size: .92rem; font-weight: 500; color: var(--log-muted); }
+  .board .log-count { font-size: .92rem; padding-inline: 8px 10px; margin-left: -8px; background: var(--log-canvas); white-space: nowrap; }
+  .board .log-count::before { display: none; }
+  .board .currentday .daytitle h2 { color: var(--log-accent); background: var(--log-selected); }
+  .board .currentday .daytitle small { color: inherit; }
+  .board .currentday .daytitle h2::before { background: var(--blue); box-shadow: 0 0 0 2.5px var(--log-ring); }
+  .board .daybox {
+    display: flex; flex-direction: column; gap: 13px; flex: 1; min-height: 0;
+    overflow-y: auto; overflow-x: hidden; scrollbar-width: none; overscroll-behavior-y: contain;
+    border-radius: 0; border: none; padding-bottom: 22px;
+  }
+  .board .log-record { flex: none; border: 1px solid var(--log-line); border-radius: 15px; padding: 15px 16px 16px; }
+  .board .log-record:hover { background: var(--log-hover); border-color: var(--log-ring); }
+  .board .log-byline { display: flex; gap: 8px; margin-bottom: 11px; padding: 0; min-height: 0; }
+  .board .log-actors { flex: 1; }
+  .board .log-actors.many { gap: 4px 8px; }
+  .board .log-actor { gap: 8px; font-size: 1rem; }
+  .board .log-avatar { width: 2.08rem; height: 2.08rem; }
+  .board .log-time { margin-left: auto; font-size: .92rem; flex: none; max-width: 54%; }
+  .board .log-more { height: 22px; }
+  .board .log-record h3 { white-space: pre-wrap; font-size: 1.15rem; line-height: 1.48; letter-spacing: -.01em; font-weight: 630; }
+  .board .log-details { padding: 0; }
+  .board .log-details p { margin-top: 7px; font-size: 1.04rem; }
+  .board .log-steps { margin-top: 12px; }
+  #project-log .board.dragging, #project-log .board.dragging * { cursor: grabbing; }
+  @container (max-width: 73rem) {
+    .board .daygroup { --cols: 2; }
+  }
+  @container (max-width: 77.7rem) {
+    .log-byline { grid-template-columns: 6.5rem minmax(0, 1fr) 5.5rem 8.8rem 8.5rem 24px 24px; gap: 7px; padding-inline: 13px 11px; }
+    .log-details { padding-left: calc(6.5rem + 20px); }
+    .log-time { font-size: .92rem; }
+  }
+  @container (max-width: 61rem) {
+    .log-byline { grid-template-columns: 5.7rem minmax(0, 1fr) 7.6rem 8.5rem 22px 22px; gap: 6px; }
+    .log-actor { font-size: .94rem; gap: 6px; }
+    .log-headline { font-size: 1rem; }
+    .log-details { padding-left: calc(5.7rem + 19px); }
+    .log-step-slot { display: none; }
+    .board .daytitle { min-height: 60px; }
+    .board .log-record { padding: 13px 14px 14px; }
+  }
+  @container (max-width: 50.54rem) {
+    .board .daygroup { --cols: 1; }
+  }
+  @container (max-width: 43rem) {
+    .log-byline { grid-template-columns: 5.4rem minmax(0, 1fr) 22px 22px; padding-inline: 9px; }
+    .log-link-slot, .log-byline > .log-time { display: none; }
+    .log-details { padding: 0 14px 14px; }
+    .log-details > .log-time, .board .log-time { display: block; }
+  }
+  @container (max-width: 25rem) {
+    .board .log-time { flex-shrink: 1; }
+    .board .log-actor { min-width: 3.3rem; }
+    .board .daytitle small { display: none; }
+  }
+
+  #project-log-dialog {
+    color: inherit; background: var(--card); width: min(44.5rem, 100% - 28px); max-width: none; max-height: calc(100% - 28px);
+    border: 1px solid var(--line); border-radius: 19px; padding: 21px 25px 20px; overflow: auto; overscroll-behavior: contain;
+    box-shadow: 0 28px 65px -18px #1223434d, 0 3px 9px #141e3120;
+  }
+  #project-log-dialog::backdrop { background: rgba(21,30,47,.18); }
+  .dark #project-log-dialog::backdrop { background: rgba(0,0,0,.38); }
+  #project-log-dialog.compact { width: min(32rem, 100% - 28px); }
+  .log-sheet-head, .log-field-head { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
+  .log-sheet-head h2 { font-size: 1.38rem; letter-spacing: -.02em; font-weight: 650; }
+  .log-sheet-head .icon-button { background: var(--log-soft); }
+  .log-button {
+    display: inline-flex; justify-content: center; align-items: center; gap: 5px; flex: none; min-height: 32px;
+    padding: 4px 11px; border-radius: 9px; color: var(--log-muted); font-weight: 520;
+  }
+  .log-button:hover { background: var(--hover); }
+  .log-button.primary, .log-button.delete { color: white; background: #136de1; padding-inline: 15px; font-weight: 560; }
+  .log-button.delete { background: #c63038; }
+  .log-button:is(.primary, .delete):hover { filter: brightness(.92); }
+  .log-field { display: block; margin-top: 15px; min-width: 0; }
+  .log-field-head { font-size: 1.04rem; font-weight: 600; margin-bottom: 7px; }
+  .log-field .log-button { color: var(--log-accent); padding: 2px 5px; min-height: 24px; font-size: .99rem; }
+  .log-line { margin-top: 6px; }
+  .log-line > .icon { font-size: 1.24rem; color: var(--log-muted); }
+  .log-lines { counter-reset: step; }
+  .log-lines.steps .log-line { counter-increment: step; }
+  .log-lines.steps .log-line::before { min-width: 1.5rem; height: 1.5rem; }
+  #project-log-dialog :is(input, textarea) {
+    font: inherit; width: 100%; min-width: 0; padding: 8px 10px; line-height: 1.5; display: block;
+    border: 1px solid var(--log-line); border-radius: 9px; background: var(--card);
+    user-select: text; -webkit-user-select: text;
+  }
+  #project-log-dialog textarea { resize: vertical; min-height: 2.9rem; }
+  #project-log-dialog textarea[name="body"] { min-height: 6.9rem; line-height: 1.65; }
+  #project-log-dialog :is(input, textarea):focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2.5px var(--log-ring); }
+  .log-picks { flex-wrap: wrap; gap: 7px; }
+  .log-pick {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 5px; max-width: 100%;
+    border-radius: 18px; border: 1px solid var(--log-line); overflow-wrap: anywhere; text-align: left;
+  }
+  .log-pick:hover { background: var(--log-hover); }
+  .log-pick[aria-pressed="true"] { background: var(--log-selected); border-color: var(--log-ring); color: var(--log-accent); font-weight: 580; }
+  .log-pick .log-avatar { position: relative; width: 1.85rem; height: 1.85rem; font-size: .9rem; }
+  .log-pick[aria-pressed="true"] .log-avatar::after {
+    content: "✓"; position: absolute; bottom: -2px; right: -2px; width: 1.14em; height: 1.14em;
+    background: #136de1; border: 1px solid var(--card); color: white; border-radius: 50%;
+    text-align: center; font-size: .8rem; font-weight: 700; line-height: 1.14;
+  }
+  .log-times { display: grid; gap: 0 14px; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+  .log-optional { display: block; position: relative; }
+  .log-optional span { display: none; color: var(--log-muted); pointer-events: none; }
+  .log-optional:not(:focus-within) input[data-empty="true"]::-webkit-datetime-edit { opacity: 0; }
+  .log-optional:not(:focus-within) input[data-empty="true"] + span {
+    display: block; position: absolute; top: 50%; transform: translateY(-50%); left: 11px; right: 2rem;
+    background: var(--card); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .log-actions { justify-content: flex-end; margin-top: 21px; padding-top: 17px; border-top: 1px solid var(--line); }
+  .log-hint { color: var(--log-muted); margin-right: auto; font-size: .94rem; }
+  .log-member { padding: 13px 0; border-bottom: 1px solid var(--line); }
+  .log-member .log-avatar { width: 2.54rem; height: 2.54rem; }
+  .log-member strong { flex: 1; font-size: 1.08rem; font-weight: 570; overflow-wrap: anywhere; }
+  #project-log-members form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; }
+  #project-log-members form input { flex: 1 0 7rem; }
+  #project-log-members form label { flex-basis: 100%; font-weight: 600; }
+  #project-log-status { color: var(--danger); margin-top: 12px; overflow-wrap: anywhere; user-select: text; }
+  #project-log-status:empty { display: none; }
+  #project-log-dialog .log-confirm-text { overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 16px; }
+  @media (max-width: 575px) {
+    #project-log-dialog { padding: 15px; }
+    .log-actions .log-hint { display: none; }
+    .log-member { gap: 6px; }
+  }
   .reduce-motion * { scroll-behavior: auto !important; transition: none !important; }
 </style>
 </head>
@@ -234,6 +512,16 @@
       <div id="list"></div>
       <div id="empty" class="empty" hidden><h2></h2><p></p></div>
     </div>
+    <section id="project-log" hidden>
+      <div id="project-log-records" tabindex="0" role="region"></div>
+      <dialog id="project-log-dialog" aria-labelledby="project-log-title">
+        <div class="log-sheet-head"><h2 id="project-log-title"></h2></div>
+        <div id="project-log-editor"></div>
+        <div id="project-log-members"></div>
+        <div id="project-log-confirm"></div>
+        <div id="project-log-status" role="alert"></div>
+      </dialog>
+    </section>
   </main>
 <script>
 (() => {
@@ -281,10 +569,37 @@
     planDate: ["Choose date", "选择具体时间"],
     unscheduled: ["Unscheduled", "未安排"], planOverdue: ["Overdue", "已超时"], drop: ["Drop to add attachments", "松开以添加附件"],
     nextOccurrence: ["Next recurring task", "下一次循环任务"],
-    completedThroughAPI: ["Completed through the local API", "通过本地 API 完成"]
+    completedThroughAPI: ["Completed through the local API", "通过本地 API 完成"],
+    projectLog: ["Project log", "项目日志"], logBoard: ["Project log. Scroll left or right for more dates.", "项目日志，左右滑动浏览日期"],
+    addRecord: ["Write a project log", "写项目日志"], editRecord: ["Edit log entry", "编辑日志"], logOptions: ["Log entry actions", "日志操作"],
+    addMember: ["Add role", "添加角色"], editMember: ["Rename role", "重命名角色"], roles: ["Project roles", "项目角色"],
+    defaultMember: ["Default", "默认"], unavailableMember: ["Role unavailable", "角色已不可用"],
+    filterMember: ["Only show this role", "仅看该角色"], allMembers: ["Show all roles", "全部角色"],
+    logToday: ["Today", "今天"], logYesterday: ["Yesterday", "昨天"],
+    expandLog: ["Expand log entry", "展开日志"], collapseLog: ["Collapse log entry", "收起日志"],
+    emptyRecords: ["No project log entries yet", "还没有项目日志"], noMatches: ["No matching log entries", "未找到匹配的日志"],
+    noProjectTasks: ["No tasks in this view", "当前视图没有任务"], me: ["Me", "我"],
+    performedBy: ["Project roles", "项目角色"], multiRole: ["Select one or more", "可多选"],
+    selectRoles: ["Select at least one role.", "请至少选择一个角色。"],
+    logBody: ["Log entry", "日志内容"], roleName: ["Role name", "角色名称"],
+    bodyHint: ["Describe the work, progress and outcome…", "记录做了什么、进展和结果…"],
+    logStart: ["Start time (optional)", "开始时间（选填）"], chooseStart: ["Choose start time", "选择开始时间"], logEnd: ["End time", "结束时间"],
+    byEnd: ["Grouped by end date", "按结束时间归入对应日期"], logSteps: ["Steps", "步骤"], links: ["Related links", "相关链接"],
+    logStepHint: ["Describe a step", "记录一个步骤"], linkHint: ["Paste an HTTP or HTTPS link", "粘贴 GitHub 或其他链接"],
+    addLink: ["Add link", "添加链接"], newMember: ["New role", "新角色"], closeLog: ["Close", "关闭"],
+    saveRecord: ["Save entry", "保存日志"], saveMember: ["Save role", "保存角色"], cancelAction: ["Cancel", "取消"],
+    deleteRecord: ["Delete log entry", "删除日志"], deleteMember: ["Delete role", "删除角色"],
+    confirmRecord: ["Permanently delete this log entry?", "永久删除这条日志？"], confirmMember: ["Delete this role?", "删除这个角色？"],
+    enterName: ["Enter a role name.", "请输入角色名称。"], enterBody: ["Enter what was done.", "请填写日志内容。"],
+    enterEnd: ["Choose an end time.", "请选择结束时间。"], dateOrder: ["Start time must be at or before the end time.", "开始时间必须早于或等于结束时间。"]
   };
   const label = key => (words[key] ?? [key, key])[language === "zh" ? 1 : 0];
   const icons = {
+    person: '<circle cx="12" cy="7" r="3.5"/><path d="M5 20v-2a7 5 0 0 1 14 0v2Z"/>',
+    pencil: '<path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1ZM14 6l4 4"/>',
+    link: '<path d="m10 14 4-4m-3-3 2-2a4.25 4.25 0 0 1 6 6l-2 2m-4 4-2 2a4.25 4.25 0 0 1-6-6l2-2"/>',
+    external: '<path d="M5 19 19 5M6 5h13v13"/>',
+    pull: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8m12 0V8q0-3-3-3h-3m3-3-3 3 3 3"/>',
     circle: '<circle cx="12" cy="12" r="9.3"/>',
     checked: '<circle cx="12" cy="12" r="9.3" fill="currentColor"/><path d="m7.7 12.1 2.8 2.8 5.8-6" stroke="var(--card)" stroke-width="1.7"/>',
     star: '<path d="m12 2.8 2.9 5.8 6.4.9-4.7 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.5 6.4-.9Z"/>',
@@ -340,6 +655,730 @@
     if (mac) mac.postMessage(message);
     else window.chrome?.webview?.postMessage(message);
   }
+  const logPanel = document.getElementById("project-log");
+  const logRecords = document.getElementById("project-log-records");
+  const logDialog = document.getElementById("project-log-dialog");
+  const logTitle = document.getElementById("project-log-title");
+  const logStatus = document.getElementById("project-log-status");
+  const logMembers = document.getElementById("project-log-members");
+  const logEditor = document.getElementById("project-log-editor");
+  const logConfirm = document.getElementById("project-log-confirm");
+  const projectViews = new Map();
+  const logRequests = new Map();
+  const cocoaEpoch = Date.UTC(2001, 0, 1);
+  let shownProject, logView, renderedSheet, logPosition, logDrag, logRoles;
+  const memberKey = id => id.toLowerCase();
+  const logDate = value => new Date(cocoaEpoch + Number(value) * 1000);
+  const pad = value => String(value).padStart(2, "0");
+  const logDay = date => `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
+  const logTime = date => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const localDateInput = date => `${logDay(date)}T${logTime(date)}`;
+
+  function useProject(project, translated) {
+    const previous = shownProject;
+    const changed = previous?.projectID !== project?.projectID;
+    shownProject = project;
+    const showing = !!project?.showing;
+    if (changed || showing !== !!previous?.showing) {
+      closeContextMenu();
+      logDialog.close();
+      renderedSheet = logPosition = logDrag = null;
+      logRecords.classList.remove("dragging");
+      logEditor.replaceChildren();
+      logMembers.replaceChildren();
+      logConfirm.replaceChildren();
+      logRecords.replaceChildren();
+      logPanel.hidden = !showing;
+      scroll.hidden = showing;
+      if (showing) {
+        closePlan();
+        stopTransition();
+        stopDetailAnimation();
+        logView = projectViews.get(project.projectID) ?? {expanded: new Set()};
+        projectViews.set(project.projectID, logView);
+      }
+    }
+    if (!showing) return;
+    if (!changed && !translated && JSON.stringify(previous) === JSON.stringify(project)) return;
+    logPanel.setAttribute("aria-label", label("projectLog"));
+    const roles = [{id: "self", name: label("me")}, ...(project.members ?? [])];
+    logRoles = new Map(roles.map((role, i) => [memberKey(role.id), {...role, index: i}]));
+    const filterChanged = previous?.memberID !== project.memberID || previous?.search !== project.search;
+    drawLogRecords(filterChanged);
+    if (translated) renderedSheet = null;
+    drawLogDialog();
+  }
+
+  function logButton(key, action, picture, style = "") {
+    return button(label(key), picture, action, "log-button " + style, true);
+  }
+
+  function logAvatar(role) {
+    const avatar = node("span", "log-avatar " + ["", "green", "purple", "gold"][role.index % 4]);
+    avatar.setAttribute("aria-hidden", "true");
+    if (role.id === "self") avatar.append(icon("person"));
+    else {
+      const name = role.name.trim();
+      avatar.textContent = /^[a-z]/i.test(name) ? name[0].toUpperCase() : Array.from(name).at(-1);
+    }
+    return avatar;
+  }
+
+  function logActor(role) {
+    const filtered = memberKey(shownProject.memberID ?? "all") === memberKey(role.id);
+    const actor = button(role.name, null, () => send("projectLog", "", {
+      projectID: shownProject.projectID, action: "filterMember", memberID: filtered ? "all" : role.id
+    }), "log-actor");
+    actor.title = `${role.name} · ${label(filtered ? "allMembers" : "filterMember")}`;
+    actor.dataset.memberId = role.id;
+    actor.setAttribute("aria-pressed", String(filtered));
+    actor.append(logAvatar(role), node("span", "", role.name));
+    return actor;
+  }
+
+  function logCount(count, steps = false) {
+    if (language === "zh") return `${count} ${steps ? "步" : "条"}`;
+    if (steps) return count === 1 ? "1 step" : `${count} steps`;
+    return count === 1 ? "1 entry" : `${count} entries`;
+  }
+
+  function drawLogRecords(reset) {
+    closeContextMenu();
+    const board = shownProject.horizontal !== false;
+    const query = (shownProject.search ?? "").trim().toLowerCase();
+    const filter = memberKey(shownProject.memberID ?? "all");
+    const groups = new Map();
+    const entries = [...(shownProject.logEntries ?? [])].sort((a, b) => b.endedAt - a.endedAt);
+    for (const entry of entries) {
+      const keys = entry.memberIDs.map(memberKey);
+      if (filter !== "all" && !keys.includes(filter)) continue;
+      if (query && ![entry.body, ...keys.map(key => logRoles.get(key)?.name), ...entry.steps, ...entry.links]
+          .join(" ").toLowerCase().includes(query)) continue;
+      const day = logDay(logDate(entry.endedAt));
+      if (!groups.has(day)) groups.set(day, []);
+      groups.get(day).push(entry);
+    }
+
+    const today = new Date(), yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const weekdays = new Intl.DateTimeFormat(language, {weekday: "long"});
+    const shortDates = new Intl.DateTimeFormat("en", {month: "short", day: "numeric"});
+    const fullDates = new Intl.DateTimeFormat("en", {month: "short", day: "numeric", year: "numeric"});
+    const days = [...groups];
+    if (board) days.reverse();
+    const previous = reset ? null : logPosition;
+    const preserve = previous?.board === board;
+    const scrollTop = preserve ? logRecords.scrollTop : 0;
+    const dayOffsets = new Map();
+    if (preserve && board) {
+      for (const group of previous.groups) {
+        const y = group.lastChild.scrollTop;
+        if (y) dayOffsets.set(group.dataset.day, y);
+      }
+    }
+    const fragment = document.createDocumentFragment();
+    for (const [day, records] of days) {
+      const group = node("section", "daygroup");
+      group.dataset.day = day;
+      const date = logDate(records[0].endedAt);
+      const weekday = weekdays.format(date);
+      const current = day === logDay(today);
+      if (current) group.classList.add("currentday");
+      const relative = current ? label("logToday") : day === logDay(yesterday) ? label("logYesterday") : "";
+      const year = date.getFullYear() !== today.getFullYear();
+      const heading = node("div", "daytitle");
+      const title = node("h2", "", language === "zh"
+        ? `${year ? date.getFullYear() + " 年 " : ""}${date.getMonth()+1} 月 ${date.getDate()} 日`
+        : (year ? fullDates : shortDates).format(date));
+      heading.append(title);
+      if (board) title.append(node("small", "", relative || weekday));
+      else {
+        heading.append(node("span", "", weekday));
+        if (relative) heading.append(node("span", "log-today", relative));
+      }
+      heading.append(node("span", "log-count", logCount(records.length)));
+      const box = node("div", "daybox");
+      for (const entry of records) box.append(logRecord(entry, board));
+      group.append(heading, box);
+      fragment.append(group);
+    }
+    if (!days.length) {
+      const placeholder = node("div", "log-placeholder");
+      placeholder.append(icon("notes"), node("h2", "", label(entries.length ? "noMatches" : "emptyRecords")),
+        logButton("addRecord", openProjectLogEditor, "plus"));
+      fragment.append(placeholder);
+    }
+    logRecords.classList.toggle("board", board);
+    logRecords.setAttribute("aria-label", label(board ? "logBoard" : "projectLog"));
+    logRecords.replaceChildren(fragment);
+    const columns = [...logRecords.querySelectorAll(".daygroup")];
+    const pinned = previous?.board && previous.pinned;
+    logPosition = columns.length ? {
+      board, groups: columns, focused: pinned ? null : previous?.focused, fraction: preserve && !pinned ? previous.fraction : 0
+    } : null;
+    if (!logPosition) return;
+    if (board) {
+      sizeLogBoard();
+      for (const group of columns) group.lastChild.scrollTop = dayOffsets.get(group.dataset.day) ?? 0;
+    } else {
+      const target = columns.find(group => group.dataset.day === previous?.focused);
+      logRecords.scrollTop = preserve ? scrollTop : target?.offsetTop ?? 0;
+      noteLogPosition();
+    }
+  }
+
+  function logRecord(entry, board) {
+    const card = node("article", "log-record");
+    card.dataset.id = entry.id;
+    const [headline, ...rest] = entry.body.trim().split(/\r?\n/);
+    const byline = node("div", "log-byline");
+    const end = logDate(entry.endedAt);
+    const start = entry.startedAt == null ? null : logDate(entry.startedAt);
+    const crossDay = start && logDay(start) !== logDay(end);
+    const startDay = crossDay ? logDay(start).slice(start.getFullYear() === end.getFullYear() ? 5 : 0).replaceAll("-", "/") + " " : "";
+    const stamp = `${start ? startDay + logTime(start) + " – " : ""}${logTime(end)}`;
+    const time = node("span", "log-time", stamp);
+    time.title = `${start ? localDateInput(start).replace("T", " ") + " – " : ""}${localDateInput(end).replace("T", " ")}`;
+    const more = button(label("logOptions"), "more", () => logMenu(more, entry), "icon-button log-more");
+    more.setAttribute("aria-haspopup", "menu");
+    const actors = node("div", entry.memberIDs.length > 1 ? "log-actors many" : "log-actors");
+    for (const id of entry.memberIDs) {
+      const role = logRoles.get(memberKey(id));
+      if (role) actors.append(logActor(role));
+    }
+    byline.append(actors);
+    card.append(byline);
+    if (board) {
+      byline.append(time, more);
+      card.append(node("h3", "", headline), details());
+    } else {
+      const title = button(headline, null, toggle, "log-headline", true);
+      const steps = node("div", "log-step-slot");
+      if (entry.steps.length) steps.append(button(logCount(entry.steps.length, true), "steps", toggle, "log-summary log-step-count", true));
+      const links = node("div", "log-link-slot");
+      if (entry.links.length) links.append(logLink(entry.links[0], toggle, entry.links.length));
+      const expand = button(label("expandLog"), "chevron", toggle, "icon-button log-expand");
+      byline.append(title, steps, links, time, expand, more);
+      byline.addEventListener("click", event => { if (!event.target.closest("button")) toggle(); });
+      update();
+
+      function toggle() {
+        if (logView.expanded.has(entry.id)) logView.expanded.delete(entry.id);
+        else logView.expanded.add(entry.id);
+        update();
+      }
+      function update() {
+        const open = logView.expanded.has(entry.id);
+        card.classList.toggle("opened", open);
+        title.setAttribute("aria-expanded", String(open));
+        expand.setAttribute("aria-expanded", String(open));
+        expand.title = label(open ? "collapseLog" : "expandLog");
+        expand.setAttribute("aria-label", expand.title);
+        if (open) card.append(details());
+        else card.querySelector(".log-details")?.remove();
+      }
+    }
+    return card;
+
+    function details() {
+      const content = node("div", "log-details");
+      if (!board) content.append(time.cloneNode(true));
+      if (rest.length) content.append(node("p", "", rest.join("\n")));
+      if (entry.steps.length) {
+        const steps = node("ol", "log-steps");
+        steps.setAttribute("aria-label", label("logSteps"));
+        for (const step of entry.steps) steps.append(node("li", "", step));
+        content.append(steps);
+      }
+      if (entry.links.length) {
+        const links = node("div", "log-links");
+        links.setAttribute("aria-label", label("links"));
+        for (const url of entry.links) links.append(logLink(url));
+        content.append(links);
+      }
+      return content;
+    }
+  }
+
+  function logLink(url, toggle, count) {
+    const git = url.match(/^https?:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)(?:[/?#]|$)/i);
+    const text = git ? `${git[1] === "pull" ? "PR" : "Issue"} #${git[2]}` : toggle ? label("links") : url.replace(/^https?:\/\//i, "");
+    const link = button(toggle ? label("links") : url, git ? "pull" : "link",
+      toggle || (() => send("projectLog", "", {projectID: shownProject.projectID, action: "openLink", url})),
+      (toggle ? "log-summary" : "log-link") + (git ? " log-github" : ""));
+    link.append(node("span", "", text));
+    if (!toggle) link.append(icon("external"));
+    else if (count > 1) link.append(node("small", "", `+${count - 1}`));
+    return link;
+  }
+
+  // Keep the rightmost visible day and the partial scroll between days across resizes.
+  function sizeLogBoard() {
+    if (!logPosition?.board) return;
+    const {groups, focused, fraction} = logPosition;
+    const width = logRecords.clientWidth;
+    const pitch = groups.length > 1 ? (groups.at(-1).offsetLeft - groups[0].offsetLeft) / (groups.length - 1) : groups[0].offsetWidth;
+    if (!pitch || logPosition.width === width && logPosition.pitch === pitch) return;
+    const end = logRecords.scrollWidth - width;
+    const index = groups.findIndex(group => group.dataset.day === focused);
+    logPosition.width = width;
+    logPosition.pitch = pitch;
+    logPosition.end = end;
+    logRecords.scrollLeft = logPosition.pinned || index < 0 ? end : end - pitch * (groups.length - 1 - index + fraction);
+    noteLogPosition();
+  }
+  function noteLogPosition() {
+    if (!logPosition) return;
+    const {board, groups, pitch, end} = logPosition;
+    if (board) {
+      // Resizing can clamp scrollLeft before ResizeObserver measures the new columns.
+      if (!pitch || logRecords.clientWidth !== logPosition.width || logRecords.scrollWidth !== end + logPosition.width) return;
+      logPosition.pinned = end - logRecords.scrollLeft <= 1;
+      const offset = (end - logRecords.scrollLeft) / pitch;
+      const index = Math.max(0, Math.min(groups.length - 1, groups.length - 1 - Math.round(offset)));
+      logPosition.focused = groups[index].dataset.day;
+      logPosition.fraction = offset - Math.round(offset);
+    } else {
+      const index = groups.findLastIndex(group => group.offsetTop <= logRecords.scrollTop + 42);
+      logPosition.focused = groups[Math.max(0, index)].dataset.day;
+    }
+  }
+  new ResizeObserver(sizeLogBoard).observe(logRecords);
+  logRecords.addEventListener("scroll", noteLogPosition, {passive: true});
+  logRecords.addEventListener("scroll", closeContextMenu, {passive: true, capture: true});
+  logRecords.addEventListener("keydown", event => {
+    if (!logPosition?.board || event.ctrlKey || event.metaKey || event.altKey) return;
+    const {pitch, end} = logPosition;
+    const left = {ArrowLeft: -pitch, ArrowRight: pitch, Home: -end, End: end}[event.key];
+    if (typeof left !== "number") return;
+    event.preventDefault();
+    logRecords.scrollBy({left, behavior: page.reduceMotion ? "instant" : "smooth"});
+  });
+  // Let the engine handle native horizontal wheel momentum, touch, and long columns.
+  logRecords.addEventListener("wheel", event => {
+    if (!logPosition?.board || event.ctrlKey || event.metaKey || event.shiftKey || event.deltaX || !event.deltaY || !event.cancelable) return;
+    const column = event.target.closest(".daybox");
+    if (column && column.scrollHeight > column.clientHeight + 1) return;
+    event.preventDefault();
+    logRecords.scrollLeft -= event.deltaY * (event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? logRecords.clientWidth : 1);
+  }, {passive: false});
+  let ignoreLogClick = false;
+  logRecords.addEventListener("pointerdown", event => {
+    ignoreLogClick = false;
+    if (!logPosition?.board || event.button !== 0 || event.pointerType === "touch" || !logPosition.end) return;
+    logDrag = {x: event.clientX, y: event.clientY, left: logRecords.scrollLeft};
+  });
+  logRecords.addEventListener("pointermove", event => {
+    if (!logDrag || !(event.buttons & 1)) return;
+    const dx = event.clientX - logDrag.x;
+    if (!ignoreLogClick) {
+      if (Math.abs(dx) < 4) return;
+      if (Math.abs(event.clientY - logDrag.y) > Math.abs(dx)) { logDrag = null; return; }
+      logRecords.setPointerCapture(event.pointerId);
+      logRecords.classList.add("dragging");
+      ignoreLogClick = true;
+    }
+    logRecords.scrollLeft = logDrag.left - dx;
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) {
+    window.addEventListener(type, () => {
+      logDrag = null;
+      logRecords.classList.remove("dragging");
+    });
+  }
+  logRecords.addEventListener("click", event => {
+    if (ignoreLogClick && event.detail) {
+      event.preventDefault();
+      event.stopPropagation();
+      ignoreLogClick = false;
+    }
+  }, true);
+
+  function logMenu(anchor, entry) {
+    closeContextMenu();
+    const menu = contextMenu = node("div", "context-menu");
+    menu.setAttribute("role", "menu");
+    const edit = button(label("editRecord"), "pencil", () => {
+      close();
+      editLog(entry);
+    }, "log-edit", true);
+    const remove = button(label("deleteRecord"), "delete", () => {
+      close();
+      confirmDelete("entry", entry);
+    }, "log-delete delete", true);
+    edit.setAttribute("role", "menuitem");
+    remove.setAttribute("role", "menuitem");
+    menu.append(edit, remove);
+    document.body.append(menu);
+    const bounds = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(4, bounds.right - menu.offsetWidth) + "px";
+    menu.style.top = Math.max(4, bounds.bottom + menu.offsetHeight < innerHeight ? bounds.bottom : bounds.top - menu.offsetHeight) + "px";
+    edit.focus({preventScroll: true});
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape" || event.key === "Tab") close();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        (document.activeElement === edit ? remove : edit).focus();
+      }
+    });
+    function close() {
+      closeContextMenu();
+      anchor.focus({preventScroll: true});
+    }
+  }
+
+  function openProjectLogEditor() {
+    if (!shownProject?.showing || logView.pending) return false;
+    if (!logDialog.open) editLog();
+    return true;
+  }
+
+  function editLog(entry) {
+    const role = logRoles.get(memberKey(shownProject.memberID ?? "all"));
+    logView.editor = {
+      expected: entry, body: entry?.body ?? "",
+      memberIDs: entry ? [...entry.memberIDs] : [role?.id ?? "self"],
+      steps: entry?.steps.length ? [...entry.steps] : [""],
+      links: entry?.links.length ? [...entry.links] : [""],
+      startedAt: entry?.startedAt == null ? "" : localDateInput(logDate(entry.startedAt)),
+      endedAt: localDateInput(entry ? logDate(entry.endedAt) : new Date())
+    };
+    drawLogDialog();
+  }
+
+  function showProjectRoles() {
+    if (!shownProject?.showing || logView.pending || logView.confirm) return false;
+    logView.roles ??= {name: ""};
+    drawLogDialog();
+    return true;
+  }
+
+  function confirmDelete(kind, item) {
+    logView.confirm = {kind, item};
+    drawLogDialog();
+  }
+
+  function dismissLogSheet() {
+    if (logView.pending) return;
+    if (logView.confirm) logView.confirm = null;
+    else if (logView.roles) logView.roles = null;
+    else logView.editor = null;
+    logView.error = "";
+    drawLogDialog();
+  }
+
+  logDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    dismissLogSheet();
+  });
+
+  function drawLogDialog() {
+    const {confirm, roles, editor, pending, error} = logView;
+    const sheet = confirm || roles || editor;
+    const changed = renderedSheet !== sheet;
+    renderedSheet = sheet;
+    logStatus.textContent = error || "";
+    if (changed) {
+      logEditor.replaceChildren();
+      logMembers.replaceChildren();
+      logConfirm.replaceChildren();
+    }
+    if (!sheet) {
+      logDialog.close();
+      return;
+    }
+    closeContextMenu();
+    logDialog.classList.toggle("compact", sheet !== editor);
+    if (changed) {
+      logTitle.parentElement.replaceChildren(logTitle, button(label("closeLog"), "remove", dismissLogSheet));
+      if (confirm) {
+        const member = confirm.kind === "member";
+        logTitle.textContent = label(member ? "confirmMember" : "confirmRecord");
+        const remove = logButton(member ? "deleteMember" : "deleteRecord", () => logRequest(
+          member ? "deleteMember" : "deleteEntry",
+          {expected: confirm.item, [member ? "memberID" : "entryID"]: confirm.item.id}
+        ), "delete", "delete");
+        remove.dataset.logConfirm = "true";
+        const controls = node("div", "log-actions");
+        controls.append(logButton("cancelAction", dismissLogSheet), remove);
+        logConfirm.append(node("p", "log-confirm-text", member ? confirm.item.name : confirm.item.body.split("\n")[0]), controls);
+      } else if (roles) {
+        logTitle.textContent = label("roles");
+        mountRoleEditor(roles);
+      } else {
+        logTitle.textContent = label(editor.expected ? "editRecord" : "addRecord");
+        mountLogEditor(editor);
+      }
+    }
+    if (sheet === editor) drawRolePicker(editor);
+    if (sheet === roles) drawMemberList();
+    for (const control of logDialog.querySelectorAll("input, textarea, button")) control.disabled = !!pending;
+    if (!logDialog.open) logDialog.showModal();
+    if (changed) {
+      logDialog.scrollTop = 0;
+      logDialog.querySelector('[name="body"], [name="name"], .log-actions button')?.focus({preventScroll: true});
+    }
+    if (error) logStatus.scrollIntoView({block: "nearest"});
+  }
+
+  function drawMemberList() {
+    const counts = new Map();
+    for (const entry of shownProject.logEntries ?? []) {
+      for (const key of entry.memberIDs.map(memberKey)) counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const container = logMembers.firstChild;
+    container.replaceChildren();
+    for (const [id, role] of logRoles) {
+      const row = node("div", "log-member");
+      row.dataset.memberId = role.id;
+      const name = node("strong", "", role.name);
+      name.title = role.name;
+      row.append(logAvatar(role), name, node("span", "log-hint", logCount(counts.get(id) || 0)));
+      if (id === "self") row.append(node("span", "log-hint", label("defaultMember")));
+      else {
+        const original = shownProject.members[role.index - 1];
+        row.append(button(label("editMember"), "pencil", () => {
+          logView.roles = {expected: original, name: original.name};
+          logView.error = "";
+          drawLogDialog();
+          logMembers.querySelector("input").select();
+        }, "icon-button log-edit"), button(label("deleteMember"), "delete", () => confirmDelete("member", original), "icon-button log-delete"));
+      }
+      container.append(row);
+    }
+  }
+
+  function mountRoleEditor(roles) {
+    const form = node("form");
+    const name = node("input");
+    name.name = "name";
+    name.value = roles.name;
+    name.placeholder = label("roleName");
+    name.setAttribute("aria-label", label("roleName"));
+    name.addEventListener("input", () => { roles.name = name.value; });
+    const save = logButton(roles.expected ? "saveMember" : "addMember", null, roles.expected ? "check" : "plus", "primary");
+    save.type = "submit";
+    if (roles.expected) {
+      const heading = node("label", "", label("editMember"));
+      heading.htmlFor = name.id = "log-role-name";
+      form.append(heading);
+    }
+    form.append(name, save);
+    if (roles.expected) form.append(logButton("cancelAction", () => {
+      logView.roles = {name: ""};
+      logView.error = "";
+      drawLogDialog();
+    }));
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      roles.name = name.value;
+      if (!roles.name.trim()) return invalidLog("enterName", name);
+      const member = {name: roles.name.trim()};
+      if (roles.expected) member.id = roles.expected.id;
+      logRequest("saveMember", {member, expected: roles.expected});
+    });
+    logMembers.append(node("div"), form);
+  }
+
+  function drawRolePicker(edit) {
+    const picks = logEditor.querySelector(".log-picks");
+    if (edit.newRole) {
+      const {name, previous} = edit.newRole;
+      const role = [...logRoles.values()].find(role => role.name === name && !previous.has(role.id));
+      if (role) {
+        edit.memberIDs.push(role.id);
+        edit.newRole = null;
+      }
+    }
+    picks.replaceChildren();
+    const available = new Map(logRoles);
+    for (const id of edit.memberIDs) {
+      const key = memberKey(id);
+      if (!available.has(key)) available.set(key, {id, name: label("unavailableMember"), index: 0});
+    }
+    for (const [key, role] of available) {
+      const choice = button(role.name, null, () => {
+        const index = edit.memberIDs.findIndex(id => memberKey(id) === key);
+        if (index < 0) edit.memberIDs.push(role.id);
+        else edit.memberIDs.splice(index, 1);
+        if (!logRoles.has(key)) choice.remove();
+        updateChoices();
+      }, "log-pick");
+      choice.dataset.memberId = role.id;
+      choice.append(logAvatar(role), node("span", "", role.name));
+      picks.append(choice);
+    }
+    picks.append(logButton("newMember", showProjectRoles, "plus"));
+    updateChoices();
+
+    function updateChoices() {
+      const selected = new Set(edit.memberIDs.map(memberKey));
+      for (const pick of picks.querySelectorAll(".log-pick")) {
+        pick.setAttribute("aria-pressed", String(selected.has(memberKey(pick.dataset.memberId))));
+      }
+      for (const field of picks.querySelectorAll("input")) field.remove();
+      for (const id of edit.memberIDs) {
+        const field = node("input");
+        field.type = "hidden";
+        field.name = "memberIDs";
+        field.value = id;
+        picks.append(field);
+      }
+    }
+  }
+
+  function mountLogEditor(edit) {
+    const form = node("form", "log-editor");
+    const role = node("div", "log-field");
+    const heading = node("div", "log-field-head", label("performedBy"));
+    heading.append(node("span", "log-hint", label("multiRole")));
+    role.append(heading, node("div", "log-picks"));
+    const dates = node("div", "log-times");
+    dates.append(field("logStart", "startedAt"), field("logEnd", "endedAt"));
+    const save = logButton("saveRecord", null, null, "primary");
+    save.type = "submit";
+    const controls = node("div", "log-actions");
+    controls.append(node("span", "log-hint", label("byEnd")), logButton("cancelAction", dismissLogSheet), save);
+    form.append(role, field("logBody", "body"), lines("step"), lines("link"), dates, controls);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      submitLogEditor(edit, form);
+    });
+    logEditor.append(form);
+
+    function field(title, key) {
+      const wrapper = node("label", "log-field");
+      const control = node(key === "body" ? "textarea" : "input");
+      if (key === "body") {
+        control.rows = 3;
+        control.placeholder = label("bodyHint");
+      } else control.type = "datetime-local";
+      control.name = key;
+      control.value = edit[key];
+      const optional = key === "startedAt";
+      control.addEventListener("input", () => {
+        edit[key] = control.value;
+        if (optional) control.dataset.empty = String(!control.value);
+      });
+      wrapper.append(node("span", "log-field-head", label(title)));
+      if (optional) {
+        const field = node("span", "log-optional");
+        control.dataset.empty = String(!control.value);
+        field.append(control, node("span", "", label("chooseStart")));
+        wrapper.append(field);
+      } else wrapper.append(control);
+      return wrapper;
+    }
+
+    function lines(key) {
+      const step = key === "step";
+      const values = step ? edit.steps : edit.links;
+      const wrapper = node("div", "log-field");
+      const heading = node("div", "log-field-head", label(step ? "logSteps" : "links"));
+      const rows = node("div", "log-lines " + key + "s");
+      const add = logButton(step ? "addStep" : "addLink", () => {
+        values.push("");
+        appendLine("").focus();
+      }, "plus", "log-add-" + key);
+      heading.append(add);
+      wrapper.append(heading, rows);
+      for (const value of values) appendLine(value);
+      return wrapper;
+
+      function appendLine(value) {
+        const row = node("div", "log-line");
+        const control = node(step ? "textarea" : "input");
+        if (step) control.rows = Math.min(5, value.split("\n").length);
+        else {
+          control.type = "url";
+          row.append(icon("link"));
+        }
+        control.name = key;
+        control.value = value;
+        control.setAttribute("aria-label", label(step ? "step" : "links"));
+        control.placeholder = label(step ? "logStepHint" : "linkHint");
+        const index = () => Array.prototype.indexOf.call(rows.children, row);
+        control.addEventListener("input", () => { values[index()] = control.value; });
+        row.append(control, button(label("remove"), "remove", () => {
+          values.splice(index(), 1);
+          const next = row.nextElementSibling || row.previousElementSibling;
+          row.remove();
+          (next?.querySelector("input, textarea") ?? add).focus();
+        }));
+        rows.append(row);
+        return control;
+      }
+    }
+  }
+
+  function invalidLog(message, field) {
+    logView.error = logStatus.textContent = label(message);
+    field.focus();
+    logStatus.scrollIntoView({block: "nearest"});
+  }
+
+  function submitLogEditor(edit, form) {
+    const data = new FormData(form);
+    const memberIDs = data.getAll("memberIDs");
+    if (!memberIDs.length) return invalidLog("selectRoles", form.querySelector(".log-pick"));
+    const end = timestamp("endedAt");
+    const start = timestamp("startedAt");
+    if (!data.get("body").trim()) return invalidLog("enterBody", form.elements.body);
+    if (!Number.isFinite(end)) return invalidLog("enterEnd", form.elements.endedAt);
+    if (start != null && (!Number.isFinite(start) || start > end)) return invalidLog("dateOrder", form.elements.startedAt);
+    const lines = key => data.getAll(key).map(line => line.trim()).filter(Boolean);
+    const entry = {
+      memberIDs, body: data.get("body"), steps: lines("step"), links: lines("link"),
+      startedAt: start, endedAt: end
+    };
+    if (edit.expected) entry.id = edit.expected.id;
+    logRequest("saveEntry", {entry, expected: edit.expected});
+
+    function timestamp(key) {
+      const text = data.get(key);
+      if (!text) return null;
+      const original = edit.expected?.[key];
+      if (original != null && localDateInput(logDate(original)) === text) return original;
+      return (new Date(text).getTime() - cocoaEpoch) / 1000;
+    }
+  }
+
+  function logRequest(action, data) {
+    if (logView.pending) return;
+    const requestID = draftStepID();
+    const request = {view: logView, action};
+    if (action === "saveMember" && !data.expected && logView.editor) {
+      request.newRole = {name: data.member.name, previous: new Set([...logRoles.values()].map(role => role.id))};
+    }
+    if (!data.expected) delete data.expected;
+    logRequests.set(requestID, request);
+    logView.pending = requestID;
+    logView.error = "";
+    drawLogDialog();
+    send("projectLog", "", {projectID: shownProject.projectID, requestID, action, ...data});
+  }
+
+  function projectLogResult(requestID, error) {
+    const request = logRequests.get(requestID);
+    if (!request) return;
+    logRequests.delete(requestID);
+    const {view, action, newRole} = request;
+    view.pending = null;
+    view.error = error || "";
+    if (!error) {
+      if (action === "saveEntry") view.editor = null;
+      if (action === "saveMember") {
+        if (newRole) view.editor.newRole = newRole;
+        view.roles = newRole ? null : {name: ""};
+      }
+      if (action === "deleteEntry" || action === "deleteMember") view.confirm = null;
+    }
+    if (logView === view && shownProject?.showing) {
+      drawLogDialog();
+      if (error) logDialog.querySelector('button[type="submit"], [data-log-confirm]')?.focus({preventScroll: true});
+    }
+  }
+
   function editorAction(task, field, event, itemID) {
     const box = event.currentTarget.getBoundingClientRect();
     if (task.draft) stageDraft();
@@ -1006,7 +2045,7 @@
       if (!finishEdit(true)) finishEdit(false);
     }
     if (pageChanged || page?.effect !== next.effect || next.reduceMotion) stopTransition();
-    const outgoing = pageChanged && next.effect && next.effect !== "none" && !next.reduceMotion
+    const outgoing = !scroll.hidden && pageChanged && next.effect && next.effect !== "none" && !next.reduceMotion
       ? snapshotVisibleRows() : null;
     if (page?.detailsMode !== next.detailsMode) expansions.clear();
     page = next;
@@ -1024,6 +2063,7 @@
     }
 
     const reveal = snapshot.reveal;
+    useProject(next.projectLog, translated);
     projectedRows = snapshot.rows;
     completedFrom = projectedRows.findIndex(row => row.kind === "completedHeading");
     if (completedFrom < 0) completedOpen = false;
@@ -1032,14 +2072,14 @@
     const taskCount = renderRows(layoutChanged || translated);
     if (draft && !cardFor(draft.taskID)?.task?.draft) draft = null;
     empty.hidden = list.childElementCount !== 0;
-    empty.children[0].textContent = snapshot.empty?.title ?? "";
+    empty.children[0].textContent = snapshot.empty?.title ?? (next.projectLog ? label("noProjectTasks") : "");
     empty.children[1].textContent = snapshot.empty?.detail ?? "";
     if (pageChanged) scroll.scrollTop = 0;
     if (reveal && reveal.token !== revealToken) {
       revealToken = reveal.token;
       requestAnimationFrame(() => revealTask(reveal));
     }
-    if (outgoing?.childElementCount || (outgoing && list.childElementCount)) {
+    if (!scroll.hidden && (outgoing?.childElementCount || (outgoing && list.childElementCount))) {
       startTransition(outgoing, next.axis === "Y" ? "Y" : "X", next.direction < 0 ? -1 : 1, next.effect);
     }
     return taskCount;
@@ -1249,7 +2289,7 @@
   viewport.addEventListener("pointerdown", event => {
     windowsDrag = null;
     viewport.classList.remove("window-blurred");
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.target.closest("#project-log")) return;
     const card = event.target.closest(".card");
     if (draft && card?.dataset.taskId !== draft.taskID) commitDraft();
     if (editor && !card && document.activeElement === editor.input) editor.input.blur();
@@ -1326,7 +2366,8 @@
     return target?.dataset.taskId ?? null;
   }
   window.workspace = {
-    apply, rows, focus, setDragging, fileHover, motionQA,
+    apply, rows, focus, setDragging, fileHover, motionQA, projectLogResult,
+    openProjectLogEditor, showProjectRoles,
     flush() {
       if (!finishEdit(true)) return false;
       if (draft) commitDraft();

@@ -138,6 +138,9 @@ public sealed partial class LedgerStore
             var sourceDirectory = Path.Combine(folder, "attachments");
             CheckDirectory(sourceDirectory);
             var next = ReadLedger(Path.Combine(folder, "data.json"));
+            // Once upgraded, older clients must stay locked out, even after importing a v1 backup.
+            if (RequireInteger(data["schemaVersion"], "schema version") == 2)
+                next["schemaVersion"] = 2;
             var incoming = Attachments(next);
             var existing = Attachments(data);
             var replacements = new List<(AttachmentRecord Attachment, bool Repair)>();

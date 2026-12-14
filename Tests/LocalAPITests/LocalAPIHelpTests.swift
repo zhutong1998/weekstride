@@ -54,7 +54,10 @@ final class LocalAPIHelpTests: XCTestCase {
         for text in ["WeekStride Local API", "Settings → Local API", "Authorization: Bearer YOUR_TOKEN", "curl", "--request POST",
                      "/v1/tasks/TASK_ID/complete", "repeatRule", "plannedAt", "dueAt", "reminderAt", "Content-Type: application/json",
                      "replace-current-data", "401", "403", "ISO 8601", "numeric dates", "runInMenuBar",
-                     "/v1/tags", "tagIDs", "isStarred", "starred=true|false"] {
+                     "/v1/tags", "tagIDs", "isStarred", "starred=true|false",
+                     "/v1/projects/PROJECT_ID/members", "/v1/projects/PROJECT_ID/logs/LOG_ID",
+                     #""memberIDs":["self","REVIEWER_ID","TESTER_ID"]"#, "memberID=self", "endedAt",
+                     "weekstride-backup-v1", "data.schemaVersion"] {
             XCTAssertTrue(html.contains(text), "Root help is missing \(text)")
         }
         for route in LocalAPICapabilities().routes { XCTAssertTrue(html.contains(route), "Root help must use the discovery route list: \(route)") }

@@ -66,7 +66,18 @@ public static class WorkspaceProjection
                 ["effect"] = state.Transition, ["reduceMotion"] = state.ReduceMotion,
                 ["columns"] = Math.Clamp(state.Columns, 1, 3), ["textScale"] = state.TextScale,
                 ["detailsMode"] = state.DetailsMode, ["language"] = state.Language,
-                ["dark"] = state.Dark, ["weeklyCycle"] = cycle.Weekly
+                ["dark"] = state.Dark, ["weeklyCycle"] = cycle.Weekly,
+                ["projectLog"] = scope.StartsWith("project:", StringComparison.Ordinal)
+                    && data.Projects.GetValueOrDefault(scope[8..]) is { } project
+                    ? new JsonObject
+                    {
+                        ["projectID"] = scope[8..], ["name"] = Text(project, "name"),
+                        ["showing"] = state.ShowingProjectLog, ["horizontal"] = state.ProjectLogHorizontal,
+                        ["memberID"] = state.ProjectLogMemberID, ["search"] = state.ProjectLogSearch,
+                        ["members"] = state.ShowingProjectLog ? project["members"]?.DeepClone() ?? new JsonArray() : new JsonArray(),
+                        ["logEntries"] = state.ShowingProjectLog ? project["logEntries"]?.DeepClone() ?? new JsonArray() : new JsonArray()
+                    }
+                    : null
             },
             ["rows"] = rows,
             ["tasks"] = cards,
@@ -200,7 +211,7 @@ public static class WorkspaceProjection
     {
         var data = new Ledger(ledger);
         var cycle = new Cycle(state);
-        var counts = new Dictionary<string, WorkspaceCount>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, WorkspaceCount>(StringComparer.OrdinalIgnoreCase);
         foreach (var task in data.Tasks.Values.Where(task => !task.Completed))
         {
             var current = cycle.Includes(task, Current);

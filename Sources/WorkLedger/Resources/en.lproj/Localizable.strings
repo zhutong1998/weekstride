@@ -153,7 +153,7 @@
 "填写备注" = "Enter notes";
 "备份不能包含符号链接。" = "Backups cannot contain symbolic links.";
 "备份位置已存在，请选择一个新名称。" = "That backup location already exists. Choose another name.";
-"备份包含项目、任务、完成记录及任务引用的本地附件。外观、语言、筛选偏好和 API 令牌不包含在任务备份中。" = "Backups include projects, tasks, completion history and referenced local attachments. Appearance, language, filters and API tokens are not included.";
+"备份包含项目、角色、项目日志、任务、完成记录及任务引用的本地附件。外观、语言、筛选偏好和 API 令牌不包含在任务备份中。" = "Backups include projects, members, project logs, tasks, completion history and referenced local attachments. Appearance, language, filters and API tokens are not included.";
 "备份已导出：%@" = "Backup exported: %@";
 "备份已恢复：%@" = "Backup restored: %@";
 "备注" = "Notes";
@@ -192,7 +192,7 @@
 "导出失败：%@" = "Export failed: %@";
 "导出完整备份…" = "Export full backup…";
 "导出工作清单备份" = "Export WeekStride backup";
-"将以备份内容替换当前项目和任务。恢复前会保留当前数据的安全副本。请确认选择的是可信的工作清单备份。" = "The backup will replace current projects and tasks. A safety copy is saved first. Choose only a trusted WeekStride backup.";
+"将以备份内容替换当前项目、角色、项目日志和任务。恢复前会保留当前数据的安全副本。请确认选择的是可信的工作清单备份。" = "The backup will replace current projects, members, logs, and tasks. A safety copy is saved first. Choose only a trusted WeekStride backup.";
 "将文件拖入这里，或点击下方“附件”添加本地文件。" = "Drag files here or click Attachments below to add local files.";
 "将附件复制到选择的位置" = "Copy the attachment to a chosen location";
 "小时" = "Hour";
@@ -255,7 +255,7 @@
 "快捷选择" = "Quick choices";
 "恢复" = "Restore";
 "恢复 · %@" = "Restore · %@";
-"恢复会替换当前项目和任务；操作前自动保留当前数据的安全副本。" = "Restoring replaces current projects and tasks after saving a safety copy of current data.";
+"恢复会替换当前项目、角色、项目日志和任务。操作前自动保留当前数据的安全副本。" = "Restoring replaces current projects, members, logs, and tasks after saving a safety copy of current data.";
 "恢复失败：%@" = "Restore failed: %@";
 "恢复未完成" = "Mark unfinished";
 "截止日期" = "Due date";
@@ -665,3 +665,30 @@
 "自然月从每月 1 日开始，周期长度随月份调整。" = "A calendar-month cycle starts on the first day of each month.";
 "反转触控板双指和鼠标横向滑动切换周期标签的方向，立即生效。" = "Immediately reverses the direction of two-finger trackpad swipes and horizontal mouse scrolling between cycle tabs.";
 "项目上下切换，周期标签左右切换。动画持续 0.18 秒，遵循系统的“减少动态效果”。" = "Projects switch vertically and cycle tabs switch horizontally. Animations last 0.18 seconds and respect Reduce Motion.";
+
+"记录信息无效。" = "The record data is invalid.";
+"记录已删除，请刷新后重试。" = "This record has been deleted. Refresh and try again.";
+"请返回原项目后重试。" = "Return to the original project and try again.";
+"这条记录已被修改。请重新打开后再保存。" = "This record has changed. Reopen it before saving.";
+"我的任务" = "My tasks";
+"项目日志" = "Project log";
+"新增项目日志" = "Add log entry";
+"纵向列表" = "Vertical list";
+"横向时间线" = "Horizontal timeline";
+"搜索日志" = "Search logs";
+"我" = "Me";
+"全部角色" = "All members";
+"按角色筛选" = "Filter by member";
+"管理项目角色" = "Manage members";
+"按角色筛选或管理角色" = "Filter or manage project members";
+"项目角色不存在。" = "This project member does not exist.";
+"这个角色仍用于项目日志。请先修改对应日志的角色。" = "Reassign this member’s log entries before removing them.";
+"项目日志不存在。" = "This log entry does not exist.";
+"包含项目日志的数据必须使用第 2 版数据格式。" = "Project logs require data format version 2.";
+"项目角色 ID 重复或名称无效。" = "The project member ID is duplicated or the name is invalid.";
+"项目日志 ID 重复。" = "The log entry ID is duplicated.";
+"日志关联的项目角色不存在。" = "The member assigned to this entry does not exist.";
+"项目日志正文或步骤为空，或超过长度限制。" = "The log entry or a step is empty or exceeds the length limit.";
+"项目日志最多支持 30 个有效的 HTTP 或 HTTPS 链接。" = "Use up to 30 valid HTTP or HTTPS links per entry.";
+"项目日志结束时间不能早于开始时间，且日期必须有效。" = "Use valid dates and an end time on or after the start time.";
+"请至少选择一个项目角色，且不能重复选择。" = "Choose at least one project member and remove any duplicates.";

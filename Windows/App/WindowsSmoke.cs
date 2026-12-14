@@ -63,6 +63,8 @@ internal static class WindowsSmoke
                     if ((await Rows(form)).Contains(second)) throw new InvalidOperationException("Project navigation showed another project's task.");
                     await Task.Delay(220);
                     await form.CaptureAsync(Path.Combine(output, "windows-project.png"));
+                    await CheckProjectLogAsync(form, store, product, output);
+                    await RequireVisible(form, first, third);
 
                     const string renamed = "Review the final onboarding prototype";
                     var edit = await form.ExecuteAsync($$"""
@@ -128,7 +130,7 @@ internal static class WindowsSmoke
                     if (File.ReadAllText(stored) != File.ReadAllText(sample))
                         throw new InvalidOperationException("The backup did not preserve the attachment.");
                     File.WriteAllText(Path.Combine(output, "windows-smoke.txt"),
-                        "Passed WebView2 rendering, project navigation, title editing, task moves, completion, draft creation, and attachment backup/restore.\n");
+                        "Passed WebView2 rendering, project navigation, log layouts and filtering, title editing, task moves, completion, draft creation, and attachment backup/restore.\n");
                     result = 0;
                 }
                 catch (Exception error)
@@ -164,6 +166,62 @@ internal static class WindowsSmoke
     {
         ["id"] = id, ["name"] = name, ["colorHex"] = color, ["isArchived"] = false
     };
+
+    private static async Task CheckProjectLogAsync(MainForm form, LedgerStore store, string project, string output)
+    {
+        store.UpdateProjectLog(project, new JsonObject
+        {
+            ["action"] = "saveMember", ["member"] = new JsonObject { ["name"] = "Design" }
+        });
+        var role = MainForm.StringValue(store.Read()["projects"]![0]!["members"]![0]!["id"]);
+        AddEntry("Reviewed the first-run flow", new JsonArray("self"), DateTimeOffset.Now);
+        AddEntry("Shared the revised onboarding prototype", new JsonArray(role, "self"), DateTimeOffset.Now.AddDays(-1));
+        AddEntry("Sketched the onboarding screens", new JsonArray(role), DateTimeOffset.Now.AddDays(-2));
+        var saved = store.Read();
+        await form.ShowProjectLogAsync(true);
+        if (await form.ExecuteAsync("""
+            !document.getElementById('project-log').hidden &&
+            document.querySelectorAll('#project-log-records.board .log-record').length === 3
+            """) != "true")
+            throw new InvalidOperationException("The project timeline did not render each entry once.");
+        await Task.Delay(220);
+        await form.CaptureAsync(Path.Combine(output, "windows-project-log.png"));
+        await Filter("self");
+        await form.SetLogLayoutAsync(false);
+        if (await form.ExecuteAsync("""
+            !document.getElementById('project-log-records').classList.contains('board') &&
+            document.querySelectorAll('#project-log-records .log-record').length === 2 &&
+            document.getElementById('project-log-records').textContent.includes('Shared the revised onboarding prototype') &&
+            document.getElementById('project-log-records').textContent.includes('Reviewed the first-run flow')
+            """) != "true")
+            throw new InvalidOperationException("Me should include solo and shared entries.");
+        await Filter(role);
+        await form.SetLogLayoutAsync(true);
+        if (await form.ExecuteAsync("""
+            document.querySelectorAll('#project-log-records.board .log-record').length === 2 &&
+            document.getElementById('project-log-records').textContent.includes('Shared the revised onboarding prototype') &&
+            document.getElementById('project-log-records').textContent.includes('Sketched the onboarding screens')
+            """) != "true" || !JsonNode.DeepEquals(saved, store.Read()))
+            throw new InvalidOperationException("The filtered project timeline is incorrect or changed the ledger.");
+        await form.ShowProjectLogAsync(false);
+
+        async Task Filter(string id)
+        {
+            await form.ExecuteAsync($$"""
+                window.chrome.webview.postMessage({type:'projectLog', projectID:'{{project}}', action:'filterMember', memberID:'{{id}}'})
+                """);
+            await Eventually(() => form.State.ProjectLogMemberID == id, "The host did not apply the requested role filter.");
+        }
+
+        void AddEntry(string body, JsonArray roles, DateTimeOffset when) => store.UpdateProjectLog(project, new JsonObject
+        {
+            ["action"] = "saveEntry", ["entry"] = new JsonObject
+            {
+                ["body"] = body, ["memberIDs"] = roles, ["endedAt"] = LedgerStore.EncodeDate(when),
+                ["steps"] = new JsonArray(), ["links"] = new JsonArray()
+            }
+        });
+    }
 
     private static async Task<string[]> Rows(MainForm form) => JsonSerializer.Deserialize<string[]>(
         await form.ExecuteAsync("window.workspace.rows()")) ?? [];

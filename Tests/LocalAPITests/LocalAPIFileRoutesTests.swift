@@ -126,6 +126,10 @@ final class LocalAPIFileRoutesTests: XCTestCase {
         try withStore { store, _ in
             let project = try store.addProject(name: "Portable project")
             let fractional = Date(timeIntervalSinceReferenceDate: 700_000_000.1234567)
+            let member = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "开发"))
+            let log = try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(
+                memberIDs: ["self", member.id.uuidString], body: "Reviewed changes\nVerified fixes", steps: ["Review", "Verify"],
+                links: ["https://example.com/review"], startedAt: fractional.addingTimeInterval(-600), endedAt: fractional))
             let task = WorkTask(projectID: project.id, title: "Recurring file task", details: "Details", notes: "Notes", subtasks: [Subtask(title: "Check file")], dueAt: fractional, repeatRule: RepeatRule(every: 6, unit: .month), createdAt: fractional, updatedAt: fractional)
             try store.saveTask(task)
             let attachment = try upload(Data("first,second\n1,2\n".utf8), name: "records.csv", task: task, store: store)
@@ -140,12 +144,15 @@ final class LocalAPIFileRoutesTests: XCTestCase {
             let exportedFiles = try XCTUnwrap(portable["attachments"] as? [[String: Any]])
             XCTAssertEqual(exportedFiles.count, 1, "Shared recurrence attachments are exported once")
             XCTAssertEqual(exportedFiles.first?["storedName"] as? String, attachment.storedName)
+            try store.deleteProjectLogEntry(projectID: project.id, entryID: log.id)
+            try store.deleteProjectMember(projectID: project.id, memberID: member.id)
             try store.updateTask(id: task.id) { $0.notes = "Changed after backup" }
             try store.saveTask(WorkTask(title: "New task after backup"))
             let beforeRestore = store.data
             portable["confirm"] = "replace-current-data"
             _ = try send("/v1/backups/import", method: "POST", body: portable, store: store)
             XCTAssertEqual(store.data, snapshot)
+            XCTAssertEqual(try WorkStore(directory: store.directory).data, snapshot)
             let safetyRoot = store.directory.appendingPathComponent("Backups")
             let safety = try XCTUnwrap(files.contentsOfDirectory(at: safetyRoot, includingPropertiesForKeys: nil).first)
             let safetyData = try JSONDecoder().decode(LedgerData.self, from: Data(contentsOf: safety.appendingPathComponent("data.json")))
@@ -155,6 +162,30 @@ final class LocalAPIFileRoutesTests: XCTestCase {
             XCTAssertEqual(successor.createdAt, successor.updatedAt)
             try store.undoCompletion(id: task.id)
             XCTAssertEqual(store.data.tasks.count, 1, "A round trip cannot make an untouched recurrence successor look modified")
+        }
+    }
+
+    func testInvalidLogAttributionInPortableBackupCannotReplaceCurrentWork() throws {
+        try withStore { store, _ in
+            let project = try store.addProject(name: "Operations")
+            let member = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "开发"))
+            try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(
+                memberIDs: ["self", member.id.uuidString], body: "Keep the original attribution", endedAt: Date(timeIntervalSinceReferenceDate: 700_000_000)))
+            let backup = try createBackup(store)
+            var portable = try object(send("/v1/backups/\(backup)", store: store))
+            var ledger = try XCTUnwrap(portable["data"] as? [String: Any])
+            var projects = try XCTUnwrap(ledger["projects"] as? [[String: Any]])
+            projects[0]["members"] = []
+            ledger["projects"] = projects
+            portable["data"] = ledger
+            portable["confirm"] = "replace-current-data"
+            try store.updateProject(id: project.id, name: "Renamed after backup")
+            let before = store.data
+            let response = LocalAPIServer().respond(to: try request("/v1/backups/import", method: "POST", body: portable), store: store)
+            XCTAssertEqual(response.status, 400)
+            XCTAssertEqual(store.data, before)
+            XCTAssertEqual(try WorkStore(directory: store.directory).data, before)
+            XCTAssertFalse(files.fileExists(atPath: store.directory.appendingPathComponent("Backups").path))
         }
     }
 

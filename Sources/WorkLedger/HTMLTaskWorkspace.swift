@@ -74,6 +74,20 @@ struct HTMLTaskAction {
     }
 }
 
+struct ProjectLogControls {
+    struct Request {
+        enum Action { case addEntry, manageMembers }
+        let action: Action
+        let id = UUID()
+    }
+
+    var showing = false
+    var horizontal = true
+    var memberID = "all"
+    var search = ""
+    var request: Request?
+}
+
 struct HTMLTaskWorkspace: NSViewRepresentable {
     var store: WorkStore
     var rows: [TaskListRow]
@@ -82,6 +96,8 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
     var nativeEditor: (HTMLTaskAction, @escaping () -> Void) -> AnyView?
     var draftStorage: TaskDraftStorage? = nil
     var onFinishDraft: ((UUID) -> Bool)? = nil
+    var projectLog = ProjectLogControls()
+    var onProjectLogFilter: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -152,6 +168,7 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
         private var queued = false
         private var applying = false
         private var lastView: WorkspaceView?
+        private var handledLogRequest: UUID?
         private var sentTasks: [UUID: Card] = [:]
         private var records: [UUID: CachedCard] = [:]
         private var visibleIDs: Set<UUID> = []
@@ -309,12 +326,22 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
             }
             records = newRecords
             visibleIDs = Set(newRecords.keys)
-            let view = WorkspaceView(presentation, rows: rows)
+            let projectLog: ProjectLogPage?
+            if case .project(let id) = presentation.page.scope,
+               let project = workspace.store.data.projects.first(where: { $0.id == id }) {
+                projectLog = ProjectLogPage(project, controls: workspace.projectLog)
+            } else {
+                projectLog = nil
+            }
+            let view = WorkspaceView(presentation, rows: rows, projectLog: projectLog)
             let changed = newRecords.values.compactMap { record in
                 sentTasks[record.task.id] == record.card ? nil : record.card
             }
             let removed = sentTasks.keys.filter { tasksByID[$0] == nil && newRecords[$0] == nil }
-            guard lastView != view || !changed.isEmpty || !removed.isEmpty else { return }
+            guard lastView != view || !changed.isEmpty || !removed.isEmpty else {
+                deliverLogRequest()
+                return
+            }
 
             do {
                 let payload = Payload(page: view.page, rows: view.rows, tasks: changed, empty: view.empty,
@@ -330,6 +357,7 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
                         self.lastView = view
                         for card in changed { self.sentTasks[card.id] = card }
                         for id in removed { self.sentTasks.removeValue(forKey: id) }
+                        if !self.needsApply { self.deliverLogRequest() }
                     }
                     if self.needsApply { self.scheduleApply() }
                 }
@@ -351,8 +379,113 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
             decisionHandler(!ready && localDocument && navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel)
         }
 
+        // A toolbar click may arrive while WebKit is still mounting the selected project.
+        private func deliverLogRequest() {
+            guard let workspace, workspace.projectLog.showing, let request = workspace.projectLog.request,
+                  handledLogRequest != request.id, lastView?.page.projectLog?.showing == true else { return }
+            handledLogRequest = request.id
+            let method = request.action == .addEntry ? "openProjectLogEditor" : "showProjectRoles"
+            browser?.evaluateJavaScript("window.workspace.\(method)()", completionHandler: nil)
+        }
+
+        private func receiveProjectLog(_ body: [String: Any]) {
+            let requestID = body["requestID"] as? String
+            guard let workspace, workspace.projectLog.showing, case .project(let activeID) = workspace.presentation.page.scope,
+                  let rawID = body["projectID"] as? String, UUID(uuidString: rawID) == activeID,
+                  let project = workspace.store.data.projects.first(where: { $0.id == activeID }),
+                  let action = body["action"] as? String else {
+                if let requestID, requestID.utf8.count <= 80 { finishLogRequest(requestID, error: L("请返回原项目后重试。")) }
+                return
+            }
+            if action == "filterMember", let id = body["memberID"] as? String {
+                if id == "all" || id == "self" {
+                    workspace.onProjectLogFilter(id)
+                } else if let memberID = UUID(uuidString: id), project.members?.contains(where: { $0.id == memberID }) == true {
+                    workspace.onProjectLogFilter(memberID.uuidString)
+                }
+                return
+            }
+            if action == "openLink" {
+                if let link = body["url"] as? String, project.logEntries?.contains(where: { $0.links.contains(link) }) == true,
+                   ProjectLogEntry.isValidLink(link), let url = URL(string: link) {
+                    NSWorkspace.shared.open(url)
+                }
+                return
+            }
+            guard let requestID, !requestID.isEmpty, requestID.utf8.count <= 80 else { return }
+            var failure: String?
+            do {
+                switch action {
+                case "saveMember":
+                    let member = try logRecord(body["member"], existing: project.members ?? [], expected: body["expected"])
+                    _ = try workspace.store.saveProjectMember(projectID: activeID, member: member)
+                case "saveEntry":
+                    let entry = try logRecord(body["entry"], existing: project.logEntries ?? [], expected: body["expected"])
+                    _ = try workspace.store.saveProjectLogEntry(projectID: activeID, entry: entry)
+                case "deleteMember":
+                    let id = try logID(body["memberID"])
+                    try checkLogVersion(id, existing: project.members ?? [], expected: body["expected"])
+                    _ = try workspace.store.deleteProjectMember(projectID: activeID, memberID: id)
+                case "deleteEntry":
+                    let id = try logID(body["entryID"])
+                    try checkLogVersion(id, existing: project.logEntries ?? [], expected: body["expected"])
+                    _ = try workspace.store.deleteProjectLogEntry(projectID: activeID, entryID: id)
+                default: throw LedgerError.invalid(L("记录信息无效。"))
+                }
+                scheduleApply()
+            } catch {
+                failure = localizedError(error)
+            }
+            finishLogRequest(requestID, error: failure)
+        }
+
+        private func finishLogRequest(_ requestID: String, error failure: String?) {
+            browser?.callAsyncJavaScript("window.workspace.projectLogResult(id, error)", arguments: [
+                "id": requestID, "error": failure.map { $0 as Any } ?? NSNull()
+            ], in: nil, in: .page, completionHandler: nil)
+        }
+
+        private func logID(_ raw: Any?) throws -> UUID {
+            guard let raw = raw as? String, let id = UUID(uuidString: raw) else {
+                throw LedgerError.invalid(L("记录信息无效。"))
+            }
+            return id
+        }
+
+        private func logRecord<Record: Decodable & Identifiable & Equatable>(_ raw: Any?, existing: [Record],
+                                                                            expected: Any?) throws -> Record where Record.ID == UUID {
+            guard var fields = raw as? [String: Any] else { throw LedgerError.invalid(L("记录信息无效。")) }
+            if let rawID = fields["id"] {
+                try checkLogVersion(logID(rawID), existing: existing, expected: expected)
+            } else {
+                fields["id"] = UUID().uuidString
+            }
+            return try decodeLogRecord(fields, as: Record.self)
+        }
+
+        private func checkLogVersion<Record: Decodable & Identifiable & Equatable>(_ id: UUID, existing: [Record],
+                                                                                  expected: Any?) throws where Record.ID == UUID {
+            guard let saved = existing.first(where: { $0.id == id }) else { throw LedgerError.notFound(L("记录已删除，请刷新后重试。")) }
+            guard let original = expected as? [String: Any], try decodeLogRecord(original, as: Record.self) == saved else {
+                throw LedgerError.conflict(L("这条记录已被修改。请重新打开后再保存。"))
+            }
+        }
+
+        private func decodeLogRecord<Record: Decodable>(_ fields: [String: Any], as type: Record.Type) throws -> Record {
+            let bytes = try JSONSerialization.data(withJSONObject: fields)
+            guard bytes.count <= 1_048_576, let value = try? JSONDecoder().decode(type, from: bytes) else {
+                throw LedgerError.invalid(L("记录信息无效。"))
+            }
+            return value
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.webView === browser, message.frameInfo.isMainFrame, let action = HTMLTaskAction(body: message.body) else { return }
+            guard message.webView === browser, message.frameInfo.isMainFrame else { return }
+            if let body = message.body as? [String: Any], body["type"] as? String == "projectLog" {
+                receiveProjectLog(body)
+                return
+            }
+            guard let action = HTMLTaskAction(body: message.body) else { return }
             switch action.kind {
             case .editState:
                 if action.value == "clean" || (message.body as? [String: Any])?["dirty"] as? Bool == false {
@@ -480,7 +613,7 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
         }
 
         func canReceiveFiles(_ sender: any NSDraggingInfo) -> Bool {
-            ready && sender.draggingSource == nil && sender.draggingPasteboard.types?.contains(.fileURL) == true
+            ready && workspace?.projectLog.showing != true && sender.draggingSource == nil && sender.draggingPasteboard.types?.contains(.fileURL) == true
         }
 
         func fileHover(_ location: NSPoint) {
@@ -536,13 +669,35 @@ private struct WorkspaceView: Equatable {
     let empty: Empty
     let reveal: Reveal?
 
-    init(_ presentation: HTMLTaskPresentation, rows: [Row]) {
-        page = Page(presentation)
+    init(_ presentation: HTMLTaskPresentation, rows: [Row], projectLog: ProjectLogPage?) {
+        page = Page(presentation, projectLog: projectLog)
         self.rows = rows
         empty = Empty(title: presentation.emptyTitle, detail: presentation.emptyDetail)
         reveal = presentation.reveal.map {
             Reveal(taskID: $0.taskID, token: $0.id, animated: $0.animatedScroll, draft: $0.taskID == presentation.draft?.id)
         }
+    }
+}
+
+private struct ProjectLogPage: Codable, Equatable {
+    let projectID: UUID
+    let name: String
+    let members: [ProjectMember]
+    let logEntries: [ProjectLogEntry]
+    let showing: Bool
+    let horizontal: Bool
+    let memberID: String
+    let search: String
+
+    init(_ project: Project, controls: ProjectLogControls) {
+        projectID = project.id
+        name = project.name
+        showing = controls.showing
+        horizontal = controls.horizontal
+        memberID = controls.memberID
+        search = controls.search
+        members = showing ? project.members ?? [] : []
+        logEntries = showing ? project.logEntries ?? [] : []
     }
 }
 
@@ -558,8 +713,10 @@ private struct Page: Codable, Equatable {
     let language: String
     let dark: Bool
     let weeklyCycle: Bool
+    let projectLog: ProjectLogPage?
 
-    init(_ presentation: HTMLTaskPresentation) {
+    init(_ presentation: HTMLTaskPresentation, projectLog: ProjectLogPage?) {
+        self.projectLog = projectLog
         let page = presentation.page
         key = "\(page.scope.planFilterPreferenceKey):\(page.filter):\(page.planningYear.map(String.init) ?? "")"
         switch presentation.slide {

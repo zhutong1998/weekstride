@@ -5,9 +5,72 @@ public struct Project: Codable, Identifiable, Equatable {
     public var name: String
     public var colorHex: String
     public var isArchived: Bool
+    public var members: [ProjectMember]?
+    public var logEntries: [ProjectLogEntry]?
 
-    public init(id: UUID = UUID(), name: String, colorHex: String = "3478F6", isArchived: Bool = false) {
+    public init(id: UUID = UUID(), name: String, colorHex: String = "3478F6", isArchived: Bool = false,
+                members: [ProjectMember]? = nil, logEntries: [ProjectLogEntry]? = nil) {
         self.id = id; self.name = name; self.colorHex = colorHex; self.isArchived = isArchived
+        self.members = members; self.logEntries = logEntries
+    }
+}
+
+public struct ProjectMember: Codable, Identifiable, Equatable {
+    public var id: UUID
+    public var name: String
+
+    public init(id: UUID = UUID(), name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public struct ProjectLogEntry: Codable, Identifiable, Equatable {
+    public var id: UUID
+    public var memberIDs: [String] {
+        didSet { memberIDs = Self.normalizedMemberIDs(memberIDs) }
+    }
+    public var body: String
+    public var steps: [String]
+    public var links: [String]
+    public var startedAt: Date?
+    public var endedAt: Date
+
+    public init(id: UUID = UUID(), memberIDs: [String] = ["self"], body: String, steps: [String] = [], links: [String] = [],
+                startedAt: Date? = nil, endedAt: Date) {
+        self.id = id
+        self.memberIDs = Self.normalizedMemberIDs(memberIDs)
+        self.body = body
+        self.steps = steps
+        self.links = links
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(id: fields.decode(UUID.self, forKey: .id),
+                      memberIDs: fields.decode([String].self, forKey: .memberIDs),
+                      body: fields.decode(String.self, forKey: .body),
+                      steps: fields.decode([String].self, forKey: .steps),
+                      links: fields.decode([String].self, forKey: .links),
+                      startedAt: fields.decodeIfPresent(Date.self, forKey: .startedAt),
+                      endedAt: fields.decode(Date.self, forKey: .endedAt))
+    }
+
+    private static func normalizedMemberIDs(_ ids: [String]) -> [String] {
+        ids.map { UUID(uuidString: $0)?.uuidString ?? $0 }
+    }
+
+    public static func isValidLink(_ link: String) -> Bool {
+        let disallowed = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        guard link.utf8.count <= 2_048, !link.contains("\\"), link.rangeOfCharacter(from: disallowed) == nil,
+              let components = URLComponents(string: link),
+              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.port.map({ (0...65_535).contains($0) }) ?? true else { return false }
+        return components.url != nil
     }
 }
 

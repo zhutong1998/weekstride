@@ -7,5 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\WeekStride.Core.csproj" />
+    <Compile Include="..\App\WorkspaceProjection.cs" Link="WorkspaceProjection.cs" />
+    <Compile Include="..\App\WorkspaceState.cs" Link="WorkspaceState.cs" />
   </ItemGroup>
 </Project>

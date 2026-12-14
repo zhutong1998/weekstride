@@ -329,14 +329,14 @@ struct PreferencesView: View {
     private var dataSettings: some View {
         Group {
             Section(L("工作数据备份")) {
-                Text(L("备份包含项目、任务、完成记录及任务引用的本地附件。外观、语言、筛选偏好和 API 令牌不包含在任务备份中。"))
+                Text(L("备份包含项目、角色、项目日志、任务、完成记录及任务引用的本地附件。外观、语言、筛选偏好和 API 令牌不包含在任务备份中。"))
                 HStack {
                     Button(L("导出完整备份…")) { services.exportBackup() }
                     Button(L("从备份恢复…")) { services.importBackup() }
                 }.disabled(services.isBackingUp)
                 if services.isBackingUp { ProgressView().controlSize(.small) }
                 if !services.backupStatus.isEmpty { Text(services.backupStatus).appFont(.caption).foregroundStyle(.secondary) }
-                Text(L("恢复会替换当前项目和任务；操作前自动保留当前数据的安全副本。"))
+                Text(L("恢复会替换当前项目、角色、项目日志和任务。操作前自动保留当前数据的安全副本。"))
                     .appFont(.caption).foregroundStyle(.secondary)
             }
             Section(L("本地存储")) {

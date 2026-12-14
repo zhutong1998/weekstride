@@ -44,7 +44,7 @@ enum LocalAPIHelp {
           tasks, settings, or files, and cannot change them. All data and control endpoints require your Bearer token.</p>
         </header>
         <nav aria-label="API guide sections">
-          <a href="#connect">Connect</a><a href="#quick-start">Quick start</a><a href="#work">Tasks, projects, and tags</a>
+          <a href="#connect">Connect</a><a href="#quick-start">Quick start</a><a href="#work">Tasks, projects, and tags</a><a href="#project-logs">Project logs</a>
           <a href="#files">Files and backups</a><a href="#settings">Settings</a><a href="#routes">All routes</a><a href="#rules">Rules and errors</a>
         </nav>
 
@@ -100,14 +100,14 @@ enum LocalAPIHelp {
         </section>
 
         <section id="work">
-          <h2>3. Tasks, projects, tags, dates, and steps</h2>
+          <h2>3. Tasks, projects, logs, tags, dates, and steps</h2>
           <table>
             <thead><tr><th>Action</th><th>Body or query</th></tr></thead>
             <tbody>
               <tr><td>Create a project</td><td><code>POST /v1/projects</code> with <code>{"name":"Operations","colorHex":"168F83"}</code>.
               List with <code>GET /v1/projects?status=active</code>; <code>status</code> also accepts <code>all</code> or <code>archived</code>.</td></tr>
               <tr><td>Edit or archive a project</td><td><code>PATCH /v1/projects/PROJECT_ID</code>: <code>name</code>, six-digit <code>colorHex</code>,
-              or boolean <code>isArchived</code>. Deleting a project keeps its tasks and removes their project assignment.</td></tr>
+              or boolean <code>isArchived</code>. Deleting a project removes its log and members. Existing tasks become unassigned.</td></tr>
               <tr><td>Create or edit a tag</td><td><code>POST /v1/tags</code> with <code>{"name":"Follow up","colorHex":"9462C4"}</code>.
               List with <code>GET /v1/tags</code>; read, <code>PATCH</code>, or <code>DELETE /v1/tags/TAG_ID</code>.
               Tags are independent of projects. Deleting a tag removes its assignments and keeps tasks, other tags, and stars.</td></tr>
@@ -152,6 +152,34 @@ enum LocalAPIHelp {
           Search includes assigned tag names. Query fields <code>projectId</code> and <code>tagId</code> have a lowercase <code>d</code>;
           JSON fields are <code>projectID</code> and <code>tagIDs</code>.
           Use curl <code>--get --data-urlencode</code> for dates containing a <code>+</code> time-zone offset.</p>
+          <h3 id="project-logs">Project members and logs</h3>
+          <p>List people and roles with <code>GET /v1/projects/PROJECT_ID/members</code>. Add one with <code>POST</code> and
+          <code>{"name":"Reviewer"}</code>. Use <code>GET</code>, <code>PATCH</code>, or <code>DELETE</code> on
+          <code>/v1/projects/PROJECT_ID/members/MEMBER_ID</code> to read, rename, or remove a member.
+          Deletion returns <code>409</code> until you remove that ID from all log entries.</p>
+          <p>Use two member UUIDs from this project for <code>REVIEWER_ID</code> and <code>TESTER_ID</code>.
+          <strong>Me</strong> has the special ID <code>self</code> and is separate from the member list.</p>
+          <pre><code># Record work with two members. Use the returned id as LOG_ID.
+        api '/v1/projects/PROJECT_ID/logs' --request POST --header 'Content-Type: application/json' \
+          --data '{"memberIDs":["self","REVIEWER_ID","TESTER_ID"],
+                   "body":"Verified login.","endedAt":"2026-12-14T00:30:00+08:00"}'
+
+        # Remove the reviewer while keeping Me and the tester.
+        api '/v1/projects/PROJECT_ID/logs/LOG_ID' --request PATCH --header 'Content-Type: application/json' \
+          --data '{"memberIDs":["self","TESTER_ID"]}'
+
+        # Read the tester’s entries for December 14 at UTC+08:00.
+        api '/v1/projects/PROJECT_ID/logs' --get --data-urlencode 'memberID=TESTER_ID' \
+          --data-urlencode 'from=2026-12-14T00:00:00+08:00' \
+          --data-urlencode 'to=2026-12-15T00:00:00+08:00'</code></pre>
+          <p>POST requires nonblank <code>body</code> and ISO <code>endedAt</code>. Optional fields include <code>startedAt</code>
+          (at or before the end, or <code>null</code> to clear), <code>steps</code> (strings), and <code>links</code> (HTTP or HTTPS URLs).
+          <code>memberIDs</code> defaults to <code>["self"]</code>. A null or empty array or repeated IDs return <code>400</code>.
+          Unknown members and members of another project return <code>404</code>. PATCH replaces each supplied array in full.
+          Use GET or DELETE on the same entry URL to read or remove it.</p>
+          <p>The timeline groups work by the local day of <code>endedAt</code>. GET lists entries in descending order of end time.
+          Use <code>from</code> (inclusive) and <code>to</code> (exclusive) to bound that time.
+          A single <code>memberID</code> filter matches shared entries for any one participant, including <code>memberID=self</code>.</p>
         </section>
 
         <section id="files">
@@ -167,13 +195,14 @@ enum LocalAPIHelp {
         # Restore it only when you intend to replace all current work data.
         api '/v1/backups/BACKUP_ID/restore' --request POST --header 'Content-Type: application/json' \
           --data '{"confirm":"replace-current-data"}'</code></pre>
-          <p class="notice"><strong>Restoration replaces current projects, tags, tasks, and completion history.</strong>
+          <p class="notice"><strong>Restoration replaces current projects, members, logs, tags, tasks, and completion history.</strong>
           A safety copy is created first. API tokens and application preferences are preserved.</p>
           <p><code>GET /v1/backups</code> lists API-managed snapshots only. <code>DELETE /v1/backups/BACKUP_ID</code> deletes that snapshot.
           A portable export contains <code>format:"weekstride-backup-v1"</code>, native ledger <code>data</code>, and <code>attachments</code>
-          entries containing <code>storedName</code> and <code>contentBase64</code>. Preserve the envelope unchanged.
+          entries containing <code>storedName</code> and <code>contentBase64</code>. The first project member or log entry upgrades
+          <code>data.schemaVersion</code> to <code>2</code>. Restore these backups with a release that supports project logs.
           To import, add <code>"confirm":"replace-current-data"</code> to that exported JSON object and
-          <code>POST /v1/backups/import</code>. <strong>Import restores immediately; it is not an upload-only operation.</strong>
+          <code>POST /v1/backups/import</code>. <strong>Import restores immediately.</strong>
           No file endpoint accepts arbitrary filesystem paths.</p>
         </section>
 
@@ -208,7 +237,8 @@ enum LocalAPIHelp {
         <section id="routes">
           <h2>6. All data and control routes</h2>
           <p>API version \#(capabilities.apiVersion). Every route below requires a Bearer token.
-          <code>GET /v1/capabilities</code> returns this same route list as JSON for automation.</p>
+          <code>GET /v1/capabilities</code> and <code>GET /v1</code> return this same list in <code>routes</code>.
+          Check for the project’s <code>/members</code> and <code>/logs</code> routes before using project logs.</p>
           <details><summary>Show all routes</summary><ul class="routes">
         \#(routes)
           </ul></details>

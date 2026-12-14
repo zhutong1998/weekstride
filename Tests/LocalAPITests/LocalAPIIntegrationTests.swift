@@ -47,6 +47,32 @@ final class LocalAPIIntegrationTests: XCTestCase {
 
         let unauthorized = try await send("/v1/projects", authorized: false)
         XCTAssertEqual(unauthorized.1.statusCode, 401)
+        let logsPath = "/v1/projects/\(project.id)/logs"
+        let unauthorizedLogs = try await send(logsPath, authorized: false)
+        XCTAssertEqual(unauthorizedLogs.1.statusCode, 401)
+        let newLog = try await send(logsPath, method: "POST", body: #"{"body":"Verified login","endedAt":"2026-12-14T02:30:00Z"}"#)
+        XCTAssertEqual(newLog.1.statusCode, 201)
+        let logs = try await send(logsPath)
+        XCTAssertEqual(logs.1.statusCode, 200)
+        let logDecoder = JSONDecoder()
+        logDecoder.dateDecodingStrategy = .iso8601
+        let records = try logDecoder.decode([ProjectLogEntry].self, from: logs.0)
+        XCTAssertEqual(records.map(\.body), ["Verified login"])
+        XCTAssertEqual(records.first?.memberIDs, ["self"])
+        let role = try await send("/v1/projects/\(project.id)/members", method: "POST", body: #"{"name":"开发"}"#)
+        XCTAssertEqual(role.1.statusCode, 201)
+        let member = try logDecoder.decode(ProjectMember.self, from: role.0)
+        let entryID = try XCTUnwrap(records.first?.id)
+        let shared = try await send("\(logsPath)/\(entryID)", method: "PATCH",
+                                    body: #"{"memberIDs":["self","\#(member.id)"]}"#)
+        XCTAssertEqual(shared.1.statusCode, 200)
+        for filter in ["self", member.id.uuidString] {
+            let result = try await send("\(logsPath)?memberID=\(filter)")
+            XCTAssertEqual(result.1.statusCode, 200)
+            let entries = try logDecoder.decode([ProjectLogEntry].self, from: result.0)
+            XCTAssertEqual(entries.map(\.id), [entryID])
+            XCTAssertEqual(entries.first?.memberIDs, ["self", member.id.uuidString])
+        }
         let origin = try await send("/health", origin: true)
         XCTAssertEqual(origin.1.statusCode, 403)
         let mismatchedPort = try await send("/health", host: "127.0.0.1:0")
