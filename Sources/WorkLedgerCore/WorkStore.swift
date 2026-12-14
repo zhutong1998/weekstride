@@ -108,8 +108,11 @@ public final class WorkStore: ObservableObject {
     public func saveProjectLogEntry(projectID: UUID, entry: ProjectLogEntry) throws -> ProjectLogEntry {
         var entry = entry
         entry.steps = entry.steps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let times = entry.stepRecordedAt, times.count == entry.steps.count, times.allSatisfy({ $0 == nil }) {
+            entry.stepRecordedAt = nil
+        }
         entry.links = entry.links.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        try updateProjectLog(projectID) { project in
+        try updateProjectLog(projectID, minimumVersion: entry.stepRecordedAt == nil ? 2 : 3) { project in
             var entries = project.logEntries ?? []
             if let index = entries.firstIndex(where: { $0.id == entry.id }) {
                 entries[index] = entry
@@ -134,14 +137,14 @@ public final class WorkStore: ObservableObject {
         }
     }
 
-    private func updateProjectLog<Result>(_ id: UUID, _ edit: (inout Project) throws -> Result) throws -> Result {
+    private func updateProjectLog<Result>(_ id: UUID, minimumVersion: Int = 2, _ edit: (inout Project) throws -> Result) throws -> Result {
         guard let index = data.projects.firstIndex(where: { $0.id == id }) else {
             throw LedgerError.notFound("项目不存在。")
         }
         var next = data
         let result = try edit(&next.projects[index])
-        // Older versions cannot safely rewrite a ledger containing project logs.
-        next.schemaVersion = 2
+        // Gate log records and optional step times against older clients that would discard them.
+        next.schemaVersion = max(next.schemaVersion, minimumVersion)
         try commit(next)
         return result
     }
@@ -654,7 +657,7 @@ public final class WorkStore: ObservableObject {
 
     private func commit(_ next: LedgerData) throws {
         var next = next
-        if next.schemaVersion == 1, data.schemaVersion == 2 { next.schemaVersion = 2 }
+        next.schemaVersion = max(next.schemaVersion, data.schemaVersion)
         guard next != data else { return }
         try Self.validate(next)
         let encodedData = try Self.encoded(next)
@@ -694,7 +697,7 @@ public final class WorkStore: ObservableObject {
     }
 
     private nonisolated static func validate(_ ledger: LedgerData) throws {
-        guard ledger.schemaVersion == 1 || ledger.schemaVersion == 2 else {
+        guard (1...3).contains(ledger.schemaVersion) else {
             throw LedgerError.invalid("不支持此数据版本，请保留原文件并更新应用。")
         }
         guard Set(ledger.projects.map(\.id)).count == ledger.projects.count,
@@ -714,7 +717,7 @@ public final class WorkStore: ObservableObject {
             if ledger.schemaVersion == 1, project.members?.isEmpty == false || project.logEntries?.isEmpty == false {
                 throw LedgerError.invalid("包含项目日志的数据必须使用第 2 版数据格式。")
             }
-            try validateProjectLog(project)
+            try validateProjectLog(project, schemaVersion: ledger.schemaVersion)
         }
         for tag in ledger.tags {
             guard !tag.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LedgerError.invalid("标签名称不能为空。") }
@@ -771,7 +774,7 @@ public final class WorkStore: ObservableObject {
         }
     }
 
-    private nonisolated static func validateProjectLog(_ project: Project) throws {
+    private nonisolated static func validateProjectLog(_ project: Project, schemaVersion: Int) throws {
         let members = project.members ?? []
         let memberIDs = Set(members.map(\.id.uuidString))
         guard memberIDs.count == members.count,
@@ -790,6 +793,12 @@ public final class WorkStore: ObservableObject {
             guard hasText(entry.body, limit: 40_000),
                   entry.steps.count <= 100, entry.steps.allSatisfy({ hasText($0, limit: 1_000) }) else {
                 throw LedgerError.invalid("项目日志正文或步骤为空，或超过长度限制。")
+            }
+            if let times = entry.stepRecordedAt {
+                guard schemaVersion >= 3 else { throw LedgerError.invalid("包含步骤记录时间的数据必须使用第 3 版数据格式。") }
+                guard times.count == entry.steps.count, times.allSatisfy({ $0.map(isValidDate) ?? true }) else {
+                    throw LedgerError.invalid("步骤记录时间必须与步骤一一对应，且日期必须有效。")
+                }
             }
             guard entry.links.count <= 30, entry.links.allSatisfy(ProjectLogEntry.isValidLink) else {
                 throw LedgerError.invalid("项目日志最多支持 30 个有效的 HTTP 或 HTTPS 链接。")

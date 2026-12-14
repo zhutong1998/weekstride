@@ -60,6 +60,54 @@ final class WorkStoreProjectTests: XCTestCase {
         XCTAssertEqual(restored.data.schemaVersion, 2)
     }
 
+    func testStepRecordTimesUpgradeOnlyWhenNeededAndSurviveBackups() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-record-times-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try WorkStore(directory: root.appendingPathComponent("original"))
+        let project = try store.addProject(name: "Daily")
+        let other = try store.addProject(name: "Other")
+        let time = Date(timeIntervalSinceReferenceDate: 800_000_000.125)
+        var entry = try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(
+            body: "Report", steps: ["Test", "Ship"], stepRecordedAt: [nil, nil], endedAt: time))
+        XCTAssertNil(entry.stepRecordedAt)
+        XCTAssertEqual(store.data.schemaVersion, 2)
+        let oldBackup = root.appendingPathComponent("untimed.workledgerbackup")
+        try store.exportBackup(to: oldBackup)
+        for times: [Date?] in [[nil], [time], [Date(timeIntervalSinceReferenceDate: 1e300), nil]] {
+            entry.stepRecordedAt = times
+            XCTAssertThrowsError(try store.saveProjectLogEntry(projectID: project.id, entry: entry))
+            XCTAssertEqual(store.data.schemaVersion, 2)
+        }
+
+        entry.stepRecordedAt = [nil, time.addingTimeInterval(600)]
+        try store.saveProjectLogEntry(projectID: project.id, entry: entry)
+        XCTAssertEqual(store.data.schemaVersion, 3)
+        try store.saveProjectMember(projectID: other.id, member: ProjectMember(name: "Tester"))
+        try store.saveProjectLogEntry(projectID: other.id, entry: ProjectLogEntry(body: "No time", endedAt: time))
+        let snapshot = store.data
+        XCTAssertEqual(snapshot.schemaVersion, 3)
+        XCTAssertEqual(try WorkStore(directory: store.directory).data, snapshot)
+        let backup = root.appendingPathComponent("timed.workledgerbackup")
+        try store.exportBackup(to: backup)
+        let restored = try WorkStore(directory: root.appendingPathComponent("restored"))
+        try restored.importBackup(from: backup)
+        XCTAssertEqual(restored.data, snapshot)
+        var inconsistent = snapshot
+        inconsistent.schemaVersion = 2
+        let json = backup.appendingPathComponent("data.json")
+        try JSONEncoder().encode(inconsistent).write(to: json)
+        XCTAssertThrowsError(try restored.importBackup(from: backup))
+        inconsistent.schemaVersion = 3
+        let index = try XCTUnwrap(inconsistent.projects.firstIndex { $0.id == project.id })
+        inconsistent.projects[index].logEntries?[0].stepRecordedAt = [time]
+        try JSONEncoder().encode(inconsistent).write(to: json)
+        XCTAssertThrowsError(try restored.importBackup(from: backup))
+        XCTAssertEqual(restored.data, snapshot)
+        try restored.importBackup(from: oldBackup)
+        XCTAssertEqual(restored.data.schemaVersion, 3)
+        XCTAssertNil(restored.data.projects.first { $0.id == project.id }?.logEntries?.first?.stepRecordedAt)
+    }
+
     func testInvalidProjectLogLeavesStoredDataUntouched() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-project-log-invalid-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }

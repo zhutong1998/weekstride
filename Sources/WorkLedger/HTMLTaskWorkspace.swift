@@ -76,7 +76,7 @@ struct HTMLTaskAction {
 
 struct ProjectLogControls {
     struct Request {
-        enum Action { case addEntry, manageMembers }
+        enum Action { case addEntry, manageMembers, exportEntries }
         let action: Action
         let id = UUID()
     }
@@ -329,7 +329,7 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
             let projectLog: ProjectLogPage?
             if case .project(let id) = presentation.page.scope,
                let project = workspace.store.data.projects.first(where: { $0.id == id }) {
-                projectLog = ProjectLogPage(project, controls: workspace.projectLog)
+                projectLog = ProjectLogPage(project, controls: workspace.projectLog, firstWeekday: presentation.workCycle.firstWeekday)
             } else {
                 projectLog = nil
             }
@@ -384,7 +384,11 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
             guard let workspace, workspace.projectLog.showing, let request = workspace.projectLog.request,
                   handledLogRequest != request.id, lastView?.page.projectLog?.showing == true else { return }
             handledLogRequest = request.id
-            let method = request.action == .addEntry ? "openProjectLogEditor" : "showProjectRoles"
+            let method = switch request.action {
+            case .addEntry: "openProjectLogEditor"
+            case .manageMembers: "showProjectRoles"
+            case .exportEntries: "openProjectLogExport"
+            }
             browser?.evaluateJavaScript("window.workspace.\(method)()", completionHandler: nil)
         }
 
@@ -416,6 +420,9 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
             var failure: String?
             do {
                 switch action {
+                case "exportEntries":
+                    try exportLog(body, project: project, requestID: requestID)
+                    return
                 case "saveMember":
                     let member = try logRecord(body["member"], existing: project.members ?? [], expected: body["expected"])
                     _ = try workspace.store.saveProjectMember(projectID: activeID, member: member)
@@ -437,6 +444,41 @@ struct HTMLTaskWorkspace: NSViewRepresentable {
                 failure = localizedError(error)
             }
             finishLogRequest(requestID, error: failure)
+        }
+
+        private func exportLog(_ body: [String: Any], project: Project, requestID: String) throws {
+            guard let window = browser?.window, window.attachedSheet == nil,
+                  let format = ProjectLogExport.Format(rawValue: body["format"] as? String ?? ""),
+                  let start = body["startDay"] as? String, let end = body["endDay"] as? String else {
+                throw LedgerError.invalid(L("记录信息无效。"))
+            }
+            let range = try ProjectLogExport.dayRange(from: start, to: end)
+            let english = AppLocalization.languageIdentifier == "en"
+            let panel = NSSavePanel()
+            panel.title = L("导出日结记录")
+            panel.allowedContentTypes = [UTType(filenameExtension: format.rawValue) ?? .data]
+            panel.canCreateDirectories = true
+            let safeName = project.name.components(separatedBy: .controlCharacters.union(CharacterSet(charactersIn: "/:")))
+                .joined(separator: "-").prefix(40)
+            panel.nameFieldStringValue = "\(safeName)-\(start)_\(end).\(format.rawValue)"
+            panel.beginSheetModal(for: window) { [weak self] result in
+                guard result == .OK, let url = panel.url else {
+                    self?.finishLogRequest(requestID, error: nil)
+                    return
+                }
+                // Export the snapshot the user chose, without blocking WebKit or the main thread.
+                Task { @MainActor [weak self] in
+                    do {
+                        try await Task.detached(priority: .userInitiated) {
+                            let bytes = try ProjectLogExport.data(project: project, range: range, format: format, english: english)
+                            try bytes.write(to: url, options: .atomic)
+                        }.value
+                        self?.finishLogRequest(requestID, error: nil)
+                    } catch {
+                        self?.finishLogRequest(requestID, error: localizedError(error))
+                    }
+                }
+            }
         }
 
         private func finishLogRequest(_ requestID: String, error failure: String?) {
@@ -689,7 +731,10 @@ private struct ProjectLogPage: Codable, Equatable {
     let memberID: String
     let search: String
 
-    init(_ project: Project, controls: ProjectLogControls) {
+    let firstWeekday: Int
+
+    init(_ project: Project, controls: ProjectLogControls, firstWeekday: Int) {
+        self.firstWeekday = firstWeekday
         projectID = project.id
         name = project.name
         showing = controls.showing

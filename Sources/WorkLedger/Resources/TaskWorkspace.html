@@ -274,7 +274,7 @@
   .daytitle .log-today { font-size: .85rem; padding: 1px 8px; border-radius: 16px; font-weight: 600; color: var(--log-accent); background: var(--log-selected); }
   .daytitle .log-count::before { content: "•"; margin-right: 9px; opacity: .5; }
   .daybox { border: 1px solid var(--log-line); border-radius: 14px; }
-  .log-record { min-width: 0; overflow-wrap: anywhere; transition: background-color .14s, border-color .14s; }
+  .log-record { min-width: 0; overflow-wrap: anywhere; cursor: pointer; transition: background-color .14s, border-color .14s; }
   .log-record + .log-record { border-top: 1px solid var(--line); }
   .log-record:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
   .log-record:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
@@ -322,6 +322,7 @@
   .log-steps { margin: 10px 0 0; padding: 0; color: var(--log-secondary); list-style: none; counter-reset: step; }
   .log-steps li { display: flex; align-items: baseline; gap: 9px; white-space: pre-wrap; counter-increment: step; }
   .log-steps li + li { margin-top: 6px; }
+  .log-step-time { display: block; margin-top: 2px; font-size: .9rem; color: var(--log-muted); font-variant-numeric: tabular-nums; }
   .log-steps li::before, .log-lines.steps .log-line::before {
     content: counter(step); display: inline-grid; place-items: center; border-radius: 50%; flex: none;
     min-width: 1.35rem; height: 1.35rem; font-size: .85rem; background: var(--log-soft); color: var(--log-muted);
@@ -395,6 +396,7 @@
   .board .log-time { margin-left: auto; font-size: .92rem; flex: none; max-width: 54%; }
   .board .log-more { height: 22px; }
   .board .log-record h3 { white-space: pre-wrap; font-size: 1.15rem; line-height: 1.48; letter-spacing: -.01em; font-weight: 630; }
+  .board .log-headline { text-align: left; white-space: inherit; font: inherit; overflow-wrap: anywhere; padding: 0; display: block; }
   .board .log-details { padding: 0; }
   .board .log-details p { margin-top: 7px; font-size: 1.04rem; }
   .board .log-steps { margin-top: 12px; }
@@ -432,7 +434,7 @@
   }
 
   #project-log-dialog {
-    color: inherit; background: var(--card); width: min(44.5rem, 100% - 28px); max-width: none; max-height: calc(100% - 28px);
+    color: inherit; background: var(--card); width: min(clamp(48rem, 78vw, 78rem), 100% - 28px); max-width: none; max-height: calc(100% - 28px);
     border: 1px solid var(--line); border-radius: 19px; padding: 21px 25px 20px; overflow: auto; overscroll-behavior: contain;
     box-shadow: 0 28px 65px -18px #1223434d, 0 3px 9px #141e3120;
   }
@@ -456,14 +458,28 @@
   .log-line { margin-top: 6px; }
   .log-line > .icon { font-size: 1.24rem; color: var(--log-muted); }
   .log-lines { counter-reset: step; }
-  .log-lines.steps .log-line { counter-increment: step; }
-  .log-lines.steps .log-line::before { min-width: 1.5rem; height: 1.5rem; }
+  .log-editor { container-type: inline-size; }
+  .log-lines.steps .log-line {
+    counter-increment: step; display: grid; align-items: start; gap: 6px 9px;
+    grid-template-columns: auto minmax(0, 1fr) 20rem auto;
+  }
+  .log-lines.steps .log-line::before { min-width: 1.5rem; height: 1.5rem; margin-top: .7rem; }
+  .log-lines.steps .log-line > .icon-button { margin-top: calc(1.45rem - 12px); }
+  .log-step-date { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .log-step-date .log-optional { min-width: 0; flex: 1; }
+  @container (max-width: 43rem) {
+    .log-lines.steps .log-line { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .log-step-date { grid-row: 2; grid-column: 2; }
+    .log-lines.steps .log-line + .log-line { margin-top: 13px; }
+  }
   #project-log-dialog :is(input, textarea) {
     font: inherit; width: 100%; min-width: 0; padding: 8px 10px; line-height: 1.5; display: block;
     border: 1px solid var(--log-line); border-radius: 9px; background: var(--card);
     user-select: text; -webkit-user-select: text;
   }
   #project-log-dialog textarea { resize: vertical; min-height: 2.9rem; }
+  #project-log-dialog textarea[name="step"] { resize: none; overflow: hidden; field-sizing: content; }
+  #project-log-dialog .log-step-date input { height: max(2.9rem, 1.5rem + 18px); padding-block: 4px; font-size: .95rem; }
   #project-log-dialog textarea[name="body"] { min-height: 6.9rem; line-height: 1.65; }
   #project-log-dialog :is(input, textarea):focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2.5px var(--log-ring); }
   .log-picks { flex-wrap: wrap; gap: 7px; }
@@ -497,6 +513,22 @@
   #project-log-members form label { flex-basis: 100%; font-weight: 600; }
   #project-log-status { color: var(--danger); margin-top: 12px; overflow-wrap: anywhere; user-select: text; }
   #project-log-status:empty { display: none; }
+  #project-log-export .export-options {
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px;
+  }
+  #project-log-export .export-choice {
+    min-width: 0; border-radius: 10px; border: 1px solid var(--log-line); padding: 7px 2px;
+    flex-direction: column; gap: 1px;
+    color: var(--log-secondary); font-weight: 530; transition: background-color .12s;
+  }
+  .export-choice:hover { background: var(--log-hover); }
+  #project-log-export .export-choice[aria-pressed="true"] {
+    background: var(--log-selected); color: var(--log-accent); border-color: var(--log-ring);
+  }
+  .export-choice small { display: block; font-size: .86rem; font-weight: 450; opacity: .86; }
+  #project-log-export .log-times { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 0 10px; }
+  #project-log-export .log-actions { flex-wrap: wrap; }
+  .export-scope { margin-top: 6px; color: var(--log-muted); font-size: .94rem; overflow-wrap: anywhere; }
   #project-log-dialog .log-confirm-text { overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 16px; }
   @media (max-width: 575px) {
     #project-log-dialog { padding: 15px; }
@@ -517,6 +549,7 @@
       <dialog id="project-log-dialog" aria-labelledby="project-log-title">
         <div class="log-sheet-head"><h2 id="project-log-title"></h2></div>
         <div id="project-log-editor"></div>
+        <div id="project-log-export"></div>
         <div id="project-log-members"></div>
         <div id="project-log-confirm"></div>
         <div id="project-log-status" role="alert"></div>
@@ -565,32 +598,40 @@
     emptyTitle: ["A task title is required.", "名称不能为空，请继续输入。"],
     plan: ["Change planned date", "修改计划时间"],
     thisWeek: ["This week", "本周"], nextWeek: ["Next week", "下周"],
+    lastWeek: ["Last week", "上周"], thisMonth: ["This month", "本月"],
+    exportTitle: ["Export daily log", "导出日结记录"], exportFile: ["Export…", "导出…"],
+    exportScope: ["All roles, by end date. Search filters do not apply.", "按记录结束日期导出全部角色，不受当前筛选影响。"],
+    dateRange: ["Date range", "日期范围"], exportFrom: ["From", "开始日期"], exportTo: ["Through", "结束日期"],
+    fileType: ["File format", "文件格式"], txt: ["Text", "文本"], xlsx: ["Excel", "Excel"], docx: ["Word", "Word"],
+    exportOrder: ["Check the date range.", "请检查起止日期。"], noExport: ["No entries in range", "此范围内没有记录"],
     thisCycle: ["This cycle", "本周期"], nextCycle: ["Next cycle", "下周期"],
     planDate: ["Choose date", "选择具体时间"],
     unscheduled: ["Unscheduled", "未安排"], planOverdue: ["Overdue", "已超时"], drop: ["Drop to add attachments", "松开以添加附件"],
     nextOccurrence: ["Next recurring task", "下一次循环任务"],
     completedThroughAPI: ["Completed through the local API", "通过本地 API 完成"],
-    projectLog: ["Project log", "项目日志"], logBoard: ["Project log. Scroll left or right for more dates.", "项目日志，左右滑动浏览日期"],
-    addRecord: ["Write a project log", "写项目日志"], editRecord: ["Edit log entry", "编辑日志"], logOptions: ["Log entry actions", "日志操作"],
+    projectLog: ["Project daily log", "项目日结记录"], logBoard: ["Project daily log. Scroll left or right for more dates.", "项目日结记录，左右滑动浏览日期"],
+    addRecord: ["New daily log entry", "新增日结记录"], editRecord: ["Edit daily log entry", "编辑日结记录"], logOptions: ["Log entry actions", "记录操作"],
     addMember: ["Add role", "添加角色"], editMember: ["Rename role", "重命名角色"], roles: ["Project roles", "项目角色"],
     defaultMember: ["Default", "默认"], unavailableMember: ["Role unavailable", "角色已不可用"],
     filterMember: ["Only show this role", "仅看该角色"], allMembers: ["Show all roles", "全部角色"],
-    logToday: ["Today", "今天"], logYesterday: ["Yesterday", "昨天"],
-    expandLog: ["Expand log entry", "展开日志"], collapseLog: ["Collapse log entry", "收起日志"],
-    emptyRecords: ["No project log entries yet", "还没有项目日志"], noMatches: ["No matching log entries", "未找到匹配的日志"],
+    today: ["Today", "今天"], logYesterday: ["Yesterday", "昨天"],
+    expandLog: ["Expand log entry", "展开记录"], collapseLog: ["Collapse log entry", "收起记录"],
+    emptyRecords: ["No daily log entries yet", "还没有项目日结记录"], noMatches: ["No matching log entries", "未找到匹配的日结记录"],
     noProjectTasks: ["No tasks in this view", "当前视图没有任务"], me: ["Me", "我"],
     performedBy: ["Project roles", "项目角色"], multiRole: ["Select one or more", "可多选"],
     selectRoles: ["Select at least one role.", "请至少选择一个角色。"],
-    logBody: ["Log entry", "日志内容"], roleName: ["Role name", "角色名称"],
+    logBody: ["Log entry", "记录内容"], roleName: ["Role name", "角色名称"],
     bodyHint: ["Describe the work, progress and outcome…", "记录做了什么、进展和结果…"],
     logStart: ["Start time (optional)", "开始时间（选填）"], chooseStart: ["Choose start time", "选择开始时间"], logEnd: ["End time", "结束时间"],
     byEnd: ["Grouped by end date", "按结束时间归入对应日期"], logSteps: ["Steps", "步骤"], links: ["Related links", "相关链接"],
+    recordedAt: ["Recorded at", "记录时间"], clearRecordedAt: ["Clear recorded time", "清除记录时间"],
+    clearTime: ["Clear", "清除"], invalidTime: ["Choose a valid recording time.", "请选择有效的记录时间。"],
     logStepHint: ["Describe a step", "记录一个步骤"], linkHint: ["Paste an HTTP or HTTPS link", "粘贴 GitHub 或其他链接"],
     addLink: ["Add link", "添加链接"], newMember: ["New role", "新角色"], closeLog: ["Close", "关闭"],
-    saveRecord: ["Save entry", "保存日志"], saveMember: ["Save role", "保存角色"], cancelAction: ["Cancel", "取消"],
-    deleteRecord: ["Delete log entry", "删除日志"], deleteMember: ["Delete role", "删除角色"],
-    confirmRecord: ["Permanently delete this log entry?", "永久删除这条日志？"], confirmMember: ["Delete this role?", "删除这个角色？"],
-    enterName: ["Enter a role name.", "请输入角色名称。"], enterBody: ["Enter what was done.", "请填写日志内容。"],
+    saveRecord: ["Save entry", "保存记录"], saveMember: ["Save role", "保存角色"], cancelAction: ["Cancel", "取消"],
+    deleteRecord: ["Delete log entry", "删除记录"], deleteMember: ["Delete role", "删除角色"],
+    confirmRecord: ["Permanently delete this log entry?", "永久删除这条日结记录？"], confirmMember: ["Delete this role?", "删除这个角色？"],
+    enterName: ["Enter a role name.", "请输入角色名称。"], enterBody: ["Enter what was done.", "请填写记录内容。"],
     enterEnd: ["Choose an end time.", "请选择结束时间。"], dateOrder: ["Start time must be at or before the end time.", "开始时间必须早于或等于结束时间。"]
   };
   const label = key => (words[key] ?? [key, key])[language === "zh" ? 1 : 0];
@@ -662,6 +703,7 @@
   const logStatus = document.getElementById("project-log-status");
   const logMembers = document.getElementById("project-log-members");
   const logEditor = document.getElementById("project-log-editor");
+  const logExport = document.getElementById("project-log-export");
   const logConfirm = document.getElementById("project-log-confirm");
   const projectViews = new Map();
   const logRequests = new Map();
@@ -683,8 +725,11 @@
       closeContextMenu();
       logDialog.close();
       renderedSheet = logPosition = logDrag = null;
+      refreshExport = null;
+      if (logView) logView.exporting = null;
       logRecords.classList.remove("dragging");
       logEditor.replaceChildren();
+      logExport.replaceChildren();
       logMembers.replaceChildren();
       logConfirm.replaceChildren();
       logRecords.replaceChildren();
@@ -784,7 +829,7 @@
       const weekday = weekdays.format(date);
       const current = day === logDay(today);
       if (current) group.classList.add("currentday");
-      const relative = current ? label("logToday") : day === logDay(yesterday) ? label("logYesterday") : "";
+      const relative = current ? label("today") : day === logDay(yesterday) ? label("logYesterday") : "";
       const year = date.getFullYear() !== today.getFullYear();
       const heading = node("div", "daytitle");
       const title = node("h2", "", language === "zh"
@@ -848,18 +893,24 @@
     }
     byline.append(actors);
     card.append(byline);
+    const title = button(headline, null, () => editLog(entry), "log-headline", true);
+    title.title = label("editRecord");
+    title.setAttribute("aria-haspopup", "dialog");
+    card.addEventListener("click", event => {
+      if (!event.target.closest("button")) editLog(entry);
+    });
     if (board) {
       byline.append(time, more);
-      card.append(node("h3", "", headline), details());
+      const heading = node("h3");
+      heading.append(title);
+      card.append(heading, details());
     } else {
-      const title = button(headline, null, toggle, "log-headline", true);
       const steps = node("div", "log-step-slot");
       if (entry.steps.length) steps.append(button(logCount(entry.steps.length, true), "steps", toggle, "log-summary log-step-count", true));
       const links = node("div", "log-link-slot");
       if (entry.links.length) links.append(logLink(entry.links[0], toggle, entry.links.length));
       const expand = button(label("expandLog"), "chevron", toggle, "icon-button log-expand");
       byline.append(title, steps, links, time, expand, more);
-      byline.addEventListener("click", event => { if (!event.target.closest("button")) toggle(); });
       update();
 
       function toggle() {
@@ -870,7 +921,6 @@
       function update() {
         const open = logView.expanded.has(entry.id);
         card.classList.toggle("opened", open);
-        title.setAttribute("aria-expanded", String(open));
         expand.setAttribute("aria-expanded", String(open));
         expand.title = label(open ? "collapseLog" : "expandLog");
         expand.setAttribute("aria-label", expand.title);
@@ -887,7 +937,20 @@
       if (entry.steps.length) {
         const steps = node("ol", "log-steps");
         steps.setAttribute("aria-label", label("logSteps"));
-        for (const step of entry.steps) steps.append(node("li", "", step));
+        entry.steps.forEach((text, index) => {
+          const item = node("li");
+          const content = node("span", "", text);
+          const recordedAt = entry.stepRecordedAt?.[index];
+          if (recordedAt != null) {
+            const date = logDate(recordedAt);
+            const when = logDay(date) === logDay(end) ? logTime(date) : localDateInput(date).replace("T", " ");
+            const time = node("time", "log-step-time", `${label("recordedAt")} ${when}`);
+            time.dateTime = date.toISOString();
+            content.append(time);
+          }
+          item.append(content);
+          steps.append(item);
+        });
         content.append(steps);
       }
       if (entry.links.length) {
@@ -1027,6 +1090,102 @@
     }
   }
 
+  function exportDates(period) {
+    const start = new Date();
+    if (period === "today") {
+      const today = logDay(start);
+      return [today, today];
+    }
+    start.setHours(12, 0, 0, 0);
+    if (period === "thisMonth") {
+      start.setDate(1);
+      return [logDay(start), logDay(new Date(start.getFullYear(), start.getMonth()+1, 0))];
+    }
+    const offset = (start.getDay() + 1 - (shownProject.firstWeekday ?? 2) + 7) % 7;
+    start.setDate(start.getDate() - offset - (period === "lastWeek" ? 7 : 0));
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    return [logDay(start), logDay(end)];
+  }
+
+  function openProjectLogExport() {
+    if (!shownProject?.showing || logView.pending || logDialog.open) return false;
+    const [startDay, endDay] = exportDates("today");
+    logView.exporting = {startDay, endDay, format: "txt"};
+    drawLogDialog();
+    return true;
+  }
+
+  function mountLogExport(state) {
+    const form = node("form");
+    const dates = node("div", "log-times");
+    const submit = logButton("exportFile", null, null, "primary");
+    submit.type = "submit";
+    const summary = node("output", "log-hint");
+    summary.setAttribute("aria-live", "polite");
+    const controls = node("div", "log-actions");
+    controls.append(summary, logButton("cancelAction", dismissLogSheet), submit);
+    const scope = node("div", "export-scope", label("exportScope"));
+    const presets = group("dateRange", ["today", "thisWeek", "lastWeek", "thisMonth"], key => {
+      [state.startDay, state.endDay] = exportDates(key);
+      form.elements.startDay.value = state.startDay;
+      form.elements.endDay.value = state.endDay;
+    });
+    for (const key of ["startDay", "endDay"]) {
+      const wrapper = node("label", "log-field");
+      const control = node("input");
+      control.type = "date";
+      control.required = true;
+      control.name = key;
+      control.value = state[key];
+      control.addEventListener("input", () => { state[key] = control.value; update(); });
+      wrapper.append(node("span", "log-field-head", label(key === "startDay" ? "exportFrom" : "exportTo")), control);
+      dates.append(wrapper);
+    }
+    const formats = group("fileType", ["txt", "xlsx", "docx"], key => { state.format = key; });
+    form.append(scope, presets, dates, formats, controls);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!submit.disabled) logRequest("exportEntries", {...state});
+    });
+    logExport.append(form);
+
+    function group(title, keys, choose) {
+      const wrapper = node("div", "log-field");
+      const items = node("div", "export-options");
+      items.setAttribute("role", "group");
+      items.setAttribute("aria-label", label(title));
+      for (const key of keys) {
+        const item = logButton(key, () => { choose(key); update(); }, null, "export-choice");
+        item.dataset.choice = key;
+        if (title === "fileType") item.append(node("small", "", "." + key));
+        items.append(item);
+      }
+      wrapper.append(node("div", "log-field-head", label(title)), items);
+      return wrapper;
+    }
+
+    function update() {
+      const {startDay, endDay, format} = state;
+      const valid = startDay && endDay && startDay <= endDay;
+      let count = 0;
+      if (valid) for (const entry of shownProject.logEntries) {
+        const day = logDay(logDate(entry.endedAt));
+        if (day >= startDay && day <= endDay) count++;
+      }
+      for (const item of presets.querySelectorAll("button")) {
+        const [from, to] = exportDates(item.dataset.choice);
+        item.setAttribute("aria-pressed", String(from === startDay && to === endDay));
+      }
+      for (const item of formats.querySelectorAll("button"))
+        item.setAttribute("aria-pressed", String(item.dataset.choice === format));
+      summary.textContent = !valid ? label("exportOrder") : count ? logCount(count) : label("noExport");
+      submit.disabled = !count || !!logView.pending;
+    }
+    return update;
+  }
+
+  let refreshExport;
   function openProjectLogEditor() {
     if (!shownProject?.showing || logView.pending) return false;
     if (!logDialog.open) editLog();
@@ -1038,7 +1197,10 @@
     logView.editor = {
       expected: entry, body: entry?.body ?? "",
       memberIDs: entry ? [...entry.memberIDs] : [role?.id ?? "self"],
-      steps: entry?.steps.length ? [...entry.steps] : [""],
+      steps: (entry?.steps.length ? entry.steps : [""]).map((text, index) => {
+        const original = entry?.stepRecordedAt?.[index];
+        return {text, original, time: original == null ? "" : localDateInput(logDate(original))};
+      }),
       links: entry?.links.length ? [...entry.links] : [""],
       startedAt: entry?.startedAt == null ? "" : localDateInput(logDate(entry.startedAt)),
       endedAt: localDateInput(entry ? logDate(entry.endedAt) : new Date())
@@ -1047,7 +1209,7 @@
   }
 
   function showProjectRoles() {
-    if (!shownProject?.showing || logView.pending || logView.confirm) return false;
+    if (!shownProject?.showing || logView.pending || logView.confirm || logView.exporting) return false;
     logView.roles ??= {name: ""};
     drawLogDialog();
     return true;
@@ -1062,6 +1224,7 @@
     if (logView.pending) return;
     if (logView.confirm) logView.confirm = null;
     else if (logView.roles) logView.roles = null;
+    else if (logView.exporting) logView.exporting = null;
     else logView.editor = null;
     logView.error = "";
     drawLogDialog();
@@ -1073,13 +1236,15 @@
   });
 
   function drawLogDialog() {
-    const {confirm, roles, editor, pending, error} = logView;
-    const sheet = confirm || roles || editor;
+    const {confirm, roles, editor, exporting, pending, error} = logView;
+    const sheet = confirm || roles || exporting || editor;
     const changed = renderedSheet !== sheet;
     renderedSheet = sheet;
     logStatus.textContent = error || "";
     if (changed) {
       logEditor.replaceChildren();
+      logExport.replaceChildren();
+      refreshExport = null;
       logMembers.replaceChildren();
       logConfirm.replaceChildren();
     }
@@ -1105,6 +1270,9 @@
       } else if (roles) {
         logTitle.textContent = label("roles");
         mountRoleEditor(roles);
+      } else if (exporting) {
+        logTitle.textContent = label("exportTitle");
+        refreshExport = mountLogExport(exporting);
       } else {
         logTitle.textContent = label(editor.expected ? "editRecord" : "addRecord");
         mountLogEditor(editor);
@@ -1113,10 +1281,12 @@
     if (sheet === editor) drawRolePicker(editor);
     if (sheet === roles) drawMemberList();
     for (const control of logDialog.querySelectorAll("input, textarea, button")) control.disabled = !!pending;
+    refreshExport?.();
     if (!logDialog.open) logDialog.showModal();
     if (changed) {
+      if (sheet === editor) fitLogSteps();
       logDialog.scrollTop = 0;
-      logDialog.querySelector('[name="body"], [name="name"], .log-actions button')?.focus({preventScroll: true});
+      logDialog.querySelector('[name="body"], [name="name"], .export-choice[aria-pressed="true"], .log-actions button')?.focus({preventScroll: true});
     }
     if (error) logStatus.scrollIntoView({block: "nearest"});
   }
@@ -1227,6 +1397,25 @@
     }
   }
 
+  // Older WebKit lacks field-sizing. Measure wrapped lines only after the dialog has a width.
+  const autoSizesFields = CSS.supports("field-sizing", "content");
+  function fitLogSteps(fields = logEditor.querySelectorAll("textarea[name=step]")) {
+    if (autoSizesFields || !fields.length) return;
+    const scrollTop = logDialog.scrollTop;
+    for (const field of fields) field.style.height = "auto";
+    const heights = Array.from(fields, field => field.scrollHeight + 2);
+    fields.forEach((field, index) => field.style.height = heights[index] + "px");
+    logDialog.scrollTop = scrollTop;
+  }
+  if (!autoSizesFields) {
+    let width;
+    new ResizeObserver(([{contentRect}]) => {
+      if (width === contentRect.width) return;
+      width = contentRect.width;
+      if (width) fitLogSteps();
+    }).observe(logEditor);
+  }
+
   function mountLogEditor(edit) {
     const form = node("form", "log-editor");
     const role = node("div", "log-field");
@@ -1261,13 +1450,42 @@
         if (optional) control.dataset.empty = String(!control.value);
       });
       wrapper.append(node("span", "log-field-head", label(title)));
-      if (optional) {
-        const field = node("span", "log-optional");
-        control.dataset.empty = String(!control.value);
-        field.append(control, node("span", "", label("chooseStart")));
-        wrapper.append(field);
-      } else wrapper.append(control);
+      wrapper.append(optional ? optionalDate(control, "chooseStart") : control);
       return wrapper;
+    }
+
+    function optionalDate(control, hint) {
+      const field = node("span", "log-optional");
+      control.dataset.empty = String(!control.value);
+      field.append(control, node("span", "", label(hint)));
+      return field;
+    }
+
+    function stepDate(value) {
+      const wrapper = node("div", "log-step-date");
+      const input = node("input");
+      input.type = "datetime-local";
+      input.name = "stepRecordedAt";
+      input.value = value.time;
+      input.title = label("recordedAt");
+      input.setAttribute("aria-label", input.title);
+      const clear = logButton("clearTime", () => {
+        // WebKit may keep a cleared datetime-local field invalid until it is rebuilt.
+        value.time = "";
+        wrapper.replaceWith(stepDate(value));
+      });
+      clear.title = label("clearRecordedAt");
+      clear.setAttribute("aria-label", clear.title);
+      input.addEventListener("input", update);
+      wrapper.append(optionalDate(input, "recordedAt"), clear);
+      update();
+      return wrapper;
+
+      function update() {
+        value.time = input.value;
+        clear.hidden = !input.value;
+        input.dataset.empty = String(!input.value);
+      }
     }
 
     function lines(key) {
@@ -1277,8 +1495,9 @@
       const heading = node("div", "log-field-head", label(step ? "logSteps" : "links"));
       const rows = node("div", "log-lines " + key + "s");
       const add = logButton(step ? "addStep" : "addLink", () => {
-        values.push("");
-        appendLine("").focus();
+        const value = step ? {text: "", time: ""} : "";
+        values.push(value);
+        appendLine(value).focus();
       }, "plus", "log-add-" + key);
       heading.append(add);
       wrapper.append(heading, rows);
@@ -1288,18 +1507,25 @@
       function appendLine(value) {
         const row = node("div", "log-line");
         const control = node(step ? "textarea" : "input");
-        if (step) control.rows = Math.min(5, value.split("\n").length);
+        if (step) control.rows = 1;
         else {
           control.type = "url";
           row.append(icon("link"));
         }
         control.name = key;
-        control.value = value;
+        control.value = step ? value.text : value;
         control.setAttribute("aria-label", label(step ? "step" : "links"));
         control.placeholder = label(step ? "logStepHint" : "linkHint");
         const index = () => Array.prototype.indexOf.call(rows.children, row);
-        control.addEventListener("input", () => { values[index()] = control.value; });
-        row.append(control, button(label("remove"), "remove", () => {
+        control.addEventListener("input", () => {
+          if (step) {
+            value.text = control.value;
+            fitLogSteps([control]);
+          } else values[index()] = control.value;
+        });
+        row.append(control);
+        if (step) row.append(stepDate(value));
+        row.append(button(label("remove"), "remove", () => {
           values.splice(index(), 1);
           const next = row.nextElementSibling || row.previousElementSibling;
           row.remove();
@@ -1321,25 +1547,34 @@
     const data = new FormData(form);
     const memberIDs = data.getAll("memberIDs");
     if (!memberIDs.length) return invalidLog("selectRoles", form.querySelector(".log-pick"));
-    const end = timestamp("endedAt");
-    const start = timestamp("startedAt");
+    const end = timestamp(data.get("endedAt"), edit.expected?.endedAt);
+    const start = timestamp(data.get("startedAt"), edit.expected?.startedAt);
     if (!data.get("body").trim()) return invalidLog("enterBody", form.elements.body);
     if (!Number.isFinite(end)) return invalidLog("enterEnd", form.elements.endedAt);
     if (start != null && (!Number.isFinite(start) || start > end)) return invalidLog("dateOrder", form.elements.startedAt);
-    const lines = key => data.getAll(key).map(line => line.trim()).filter(Boolean);
+    const steps = [], stepRecordedAt = [];
+    for (const [index, row] of form.querySelectorAll(".steps .log-line").entries()) {
+      const text = row.querySelector("textarea").value.trim();
+      if (!text) continue;
+      const input = row.querySelector("input");
+      const time = timestamp(input.value, edit.steps[index].original);
+      if (time != null && !Number.isFinite(time)) return invalidLog("invalidTime", input);
+      steps.push(text);
+      stepRecordedAt.push(time);
+    }
     const entry = {
-      memberIDs, body: data.get("body"), steps: lines("step"), links: lines("link"),
+      memberIDs, body: data.get("body"), steps, links: data.getAll("link").map(link => link.trim()).filter(Boolean),
       startedAt: start, endedAt: end
     };
+    if (stepRecordedAt.some(time => time != null)) entry.stepRecordedAt = stepRecordedAt;
     if (edit.expected) entry.id = edit.expected.id;
     logRequest("saveEntry", {entry, expected: edit.expected});
 
-    function timestamp(key) {
-      const text = data.get(key);
+    function timestamp(text, original) {
       if (!text) return null;
-      const original = edit.expected?.[key];
       if (original != null && localDateInput(logDate(original)) === text) return original;
-      return (new Date(text).getTime() - cocoaEpoch) / 1000;
+      const date = new Date(text);
+      return localDateInput(date) === text ? (date.getTime() - cocoaEpoch) / 1000 : NaN;
     }
   }
 
@@ -1367,6 +1602,7 @@
     view.error = error || "";
     if (!error) {
       if (action === "saveEntry") view.editor = null;
+      if (action === "exportEntries") view.exporting = null;
       if (action === "saveMember") {
         if (newRole) view.editor.newRole = newRole;
         view.roles = newRole ? null : {name: ""};
@@ -2367,7 +2603,7 @@
   }
   window.workspace = {
     apply, rows, focus, setDragging, fileHover, motionQA, projectLogResult,
-    openProjectLogEditor, showProjectRoles,
+    openProjectLogEditor, openProjectLogExport, showProjectRoles,
     flush() {
       if (!finishEdit(true)) return false;
       if (draft) commitDraft();

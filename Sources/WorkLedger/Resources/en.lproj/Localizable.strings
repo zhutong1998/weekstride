@@ -671,11 +671,11 @@
 "请返回原项目后重试。" = "Return to the original project and try again.";
 "这条记录已被修改。请重新打开后再保存。" = "This record has changed. Reopen it before saving.";
 "我的任务" = "My tasks";
-"项目日志" = "Project log";
-"新增项目日志" = "Add log entry";
+"项目日结记录" = "Project daily log";
+"新增日结记录" = "Add daily entry";
 "纵向列表" = "Vertical list";
 "横向时间线" = "Horizontal timeline";
-"搜索日志" = "Search logs";
+"搜索日结记录" = "Search daily log";
 "我" = "Me";
 "全部角色" = "All members";
 "按角色筛选" = "Filter by member";
@@ -692,3 +692,8 @@
 "项目日志最多支持 30 个有效的 HTTP 或 HTTPS 链接。" = "Use up to 30 valid HTTP or HTTPS links per entry.";
 "项目日志结束时间不能早于开始时间，且日期必须有效。" = "Use valid dates and an end time on or after the start time.";
 "请至少选择一个项目角色，且不能重复选择。" = "Choose at least one project member and remove any duplicates.";
+"导出日结记录" = "Export daily log";
+"请选择有效的起止日期。" = "Choose a valid date range.";
+"记录过多，请缩小导出范围。" = "Too many entries. Choose a shorter date range.";
+"步骤记录时间必须与步骤一一对应，且日期必须有效。" = "Use one valid recording time or an empty value per step.";
+"包含步骤记录时间的数据必须使用第 3 版数据格式。" = "Step recording times require data format version 3.";

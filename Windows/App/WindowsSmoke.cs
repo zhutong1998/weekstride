@@ -203,6 +203,31 @@ internal static class WindowsSmoke
             document.getElementById('project-log-records').textContent.includes('Sketched the onboarding screens')
             """) != "true" || !JsonNode.DeepEquals(saved, store.Read()))
             throw new InvalidOperationException("The filtered project timeline is incorrect or changed the ledger.");
+        if (await form.ExecuteAsync("""
+            (() => {
+              document.querySelector('.log-record').click();
+              const editor = document.querySelector('#project-log-editor form');
+              const ok = editor?.elements.step.value === 'Review notes' && !!editor.elements.stepRecordedAt.value;
+              editor?.querySelector('.log-actions button').click();
+              return !!ok;
+            })()
+            """) != "true")
+            throw new InvalidOperationException("Clicking a daily log should open its editor with the recorded step time.");
+        await form.OpenProjectLogExportAsync();
+        if (await form.ExecuteAsync("""
+            (() => {
+              const form = document.querySelector('#project-log-export form');
+              const now = new Date();
+              const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+                .map(part => String(part).padStart(2, '0')).join('-');
+              const ok = form?.querySelector('[data-choice="today"][aria-pressed="true"]') &&
+                form.elements.startDay.value === today && form.elements.endDay.value === today &&
+                ['txt', 'xlsx', 'docx'].every(key => form.querySelector('[data-choice="' + key + '"]'));
+              form?.querySelector('.log-actions button').click();
+              return !!ok;
+            })()
+            """) != "true" || !JsonNode.DeepEquals(saved, store.Read()))
+            throw new InvalidOperationException("Daily log export should default both dates to today without changing the ledger.");
         await form.ShowProjectLogAsync(false);
 
         async Task Filter(string id)
@@ -218,7 +243,8 @@ internal static class WindowsSmoke
             ["action"] = "saveEntry", ["entry"] = new JsonObject
             {
                 ["body"] = body, ["memberIDs"] = roles, ["endedAt"] = LedgerStore.EncodeDate(when),
-                ["steps"] = new JsonArray(), ["links"] = new JsonArray()
+                ["steps"] = new JsonArray(JsonValue.Create("Review notes")), ["links"] = new JsonArray(),
+                ["stepRecordedAt"] = new JsonArray(JsonValue.Create(LedgerStore.EncodeDate(when.AddMinutes(-5))))
             }
         });
     }

@@ -399,14 +399,17 @@ internal sealed partial class MainForm : Form
         string? failure = null;
         try
         {
-            if (!activeProject) throw new InvalidOperationException(L("This project log is no longer open.", "此项目日志已关闭。"));
-            store.UpdateProjectLog(projectID, message);
+            if (!activeProject) throw new InvalidOperationException(L("This project daily log is no longer open.", "此项目日结记录已关闭。"));
+            if (action == "exportEntries")
+                await ExportProjectLogAsync(projectID, message);
+            else
+                store.UpdateProjectLog(projectID, message);
         }
         catch (Exception error) { failure = error.Message; }
         // Update the original record visible behind a stale editor without discarding its draft.
         try
         {
-            if (activeProject) await RefreshAsync();
+            if (activeProject && action != "exportEntries") await RefreshAsync();
         }
         finally
         {
@@ -891,8 +894,8 @@ internal sealed partial class MainForm : Form
             if (!await FlushAsync()) return;
             var confirmation = isTag ? L($"Remove “{current["name"]}”? Its tasks will stay in WeekStride.",
                 $"移除「{current["name"]}」？相关任务会保留。") : L(
-                $"Remove “{current["name"]}”? Its log and roles will be deleted. Tasks will move to All tasks.",
-                $"移除「{current["name"]}」？项目日志和角色将被删除，任务移到「全部任务」。");
+                $"Remove “{current["name"]}”? Its daily log and roles will be deleted. Tasks will move to All tasks.",
+                $"移除「{current["name"]}」？项目日结记录和角色将被删除，任务移到「全部任务」。");
             if (MessageBox.Show(this, confirmation, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             store.Update(ledger =>
@@ -948,8 +951,8 @@ internal sealed partial class MainForm : Form
     {
         using var folder = new FolderBrowserDialog { Description = L("Choose a WeekStride backup folder", "选择 WeekStride 备份文件夹") };
         if (folder.ShowDialog(owner) != DialogResult.OK) return;
-        if (MessageBox.Show(owner, L("Restore this backup and replace current tasks, attachments, project logs and roles?",
-            "从此备份恢复并替换当前任务、附件、项目日志和角色？"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (MessageBox.Show(owner, L("Restore this backup and replace current tasks, attachments, project daily logs and roles?",
+            "从此备份恢复并替换当前任务、附件、项目日结记录和角色？"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         try
         {
             store.RestoreBackup(folder.SelectedPath);

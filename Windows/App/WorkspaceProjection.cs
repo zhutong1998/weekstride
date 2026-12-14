@@ -72,6 +72,7 @@ public static class WorkspaceProjection
                     ? new JsonObject
                     {
                         ["projectID"] = scope[8..], ["name"] = Text(project, "name"),
+                        ["firstWeekday"] = state.WeekStart,
                         ["showing"] = state.ShowingProjectLog, ["horizontal"] = state.ProjectLogHorizontal,
                         ["memberID"] = state.ProjectLogMemberID, ["search"] = state.ProjectLogSearch,
                         ["members"] = state.ShowingProjectLog ? project["members"]?.DeepClone() ?? new JsonArray() : new JsonArray(),

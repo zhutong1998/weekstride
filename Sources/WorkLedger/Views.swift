@@ -743,13 +743,13 @@ struct RootView: View {
             if isProjectScope {
                 Divider().frame(height: 18).padding(.trailing, 5)
                 projectTab(log: false, label: L("我的任务"), image: "checklist")
-                projectTab(log: true, label: L("项目日志"), image: "book.closed")
+                projectTab(log: true, label: L("项目日结记录"), image: "book.closed")
             }
             if isShowingProjectLog {
                 HoverGlassButton(action: { requestLogAction(.addEntry) }) {
                     Image(systemName: "plus").appFont(.system(size: 16, weight: .medium))
                 }
-                .accessibilityLabel(L("新增项目日志")).help(L("新增项目日志"))
+                .accessibilityLabel(L("新增日结记录")).help(L("新增日结记录"))
             } else { addTaskButton }
         }.accessibilityElement(children: .contain)
     }
@@ -786,6 +786,11 @@ struct RootView: View {
     private var taskTools: some View {
         HStack(spacing: 6) {
             if isShowingProjectLog, case .project(let id) = selection {
+                HoverGlassButton(action: { requestLogAction(.exportEntries) }) {
+                    Image(systemName: "square.and.arrow.down").appFont(.system(size: 15, weight: .medium))
+                }
+                .accessibilityIdentifier("project.log.export")
+                .accessibilityLabel(L("导出日结记录")).help(L("导出日结记录"))
                 HStack(spacing: 2) {
                     logLayoutButton(horizontal: false, title: L("纵向列表"), icon: "list.bullet")
                     logLayoutButton(horizontal: true, title: L("横向时间线"), icon: "rectangle.split.3x1")
@@ -1975,8 +1980,8 @@ private struct ToolbarTaskSearchField: View {
     var body: some View {
         let _ = locale.identifier
         NativeTaskSearchField(text: $text, focused: $focused,
-                              placeholder: logs ? L("搜索日志") : L("搜索任务"),
-                              accessibilityTitle: logs ? L("搜索日志") : L("搜索任务、备注、附件"))
+                              placeholder: logs ? L("搜索日结记录") : L("搜索任务"),
+                              accessibilityTitle: logs ? L("搜索日结记录") : L("搜索任务、备注、附件"))
             .padding(.horizontal, 9)
             .frame(width: logs ? 146 : min(232, 178 * textScale), height: max(29, 28 * textScale))
             .modifier(TaskToolbarSurface(focused: focused))

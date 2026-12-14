@@ -44,7 +44,7 @@ enum LocalAPIHelp {
           tasks, settings, or files, and cannot change them. All data and control endpoints require your Bearer token.</p>
         </header>
         <nav aria-label="API guide sections">
-          <a href="#connect">Connect</a><a href="#quick-start">Quick start</a><a href="#work">Tasks, projects, and tags</a><a href="#project-logs">Project logs</a>
+          <a href="#connect">Connect</a><a href="#quick-start">Quick start</a><a href="#work">Tasks, projects, and tags</a><a href="#project-logs">Project daily logs</a>
           <a href="#files">Files and backups</a><a href="#settings">Settings</a><a href="#routes">All routes</a><a href="#rules">Rules and errors</a>
         </nav>
 
@@ -152,7 +152,7 @@ enum LocalAPIHelp {
           Search includes assigned tag names. Query fields <code>projectId</code> and <code>tagId</code> have a lowercase <code>d</code>;
           JSON fields are <code>projectID</code> and <code>tagIDs</code>.
           Use curl <code>--get --data-urlencode</code> for dates containing a <code>+</code> time-zone offset.</p>
-          <h3 id="project-logs">Project members and logs</h3>
+          <h3 id="project-logs">Project members and daily logs</h3>
           <p>List people and roles with <code>GET /v1/projects/PROJECT_ID/members</code>. Add one with <code>POST</code> and
           <code>{"name":"Reviewer"}</code>. Use <code>GET</code>, <code>PATCH</code>, or <code>DELETE</code> on
           <code>/v1/projects/PROJECT_ID/members/MEMBER_ID</code> to read, rename, or remove a member.
@@ -162,6 +162,8 @@ enum LocalAPIHelp {
           <pre><code># Record work with two members. Use the returned id as LOG_ID.
         api '/v1/projects/PROJECT_ID/logs' --request POST --header 'Content-Type: application/json' \
           --data '{"memberIDs":["self","REVIEWER_ID","TESTER_ID"],
+                   "steps":["Review changes","Test login"],
+                   "stepRecordedAt":["2026-12-13T23:55:00+08:00",null],
                    "body":"Verified login.","endedAt":"2026-12-14T00:30:00+08:00"}'
 
         # Remove the reviewer while keeping Me and the tester.
@@ -177,9 +179,23 @@ enum LocalAPIHelp {
           <code>memberIDs</code> defaults to <code>["self"]</code>. A null or empty array or repeated IDs return <code>400</code>.
           Unknown members and members of another project return <code>404</code>. PATCH replaces each supplied array in full.
           Use GET or DELETE on the same entry URL to read or remove it.</p>
+          <p>Optional <code>stepRecordedAt</code> holds one ISO timestamp or <code>null</code> per step in order.
+          This records when you logged a step, independently of completion. When changing steps that have times,
+          supply the updated array or <code>"stepRecordedAt":null</code> to clear all times. Omitting it returns
+          <code>409</code> unless you remove all steps with <code>"steps":[]</code>.</p>
           <p>The timeline groups work by the local day of <code>endedAt</code>. GET lists entries in descending order of end time.
           Use <code>from</code> (inclusive) and <code>to</code> (exclusive) to bound that time.
           A single <code>memberID</code> filter matches shared entries for any one participant, including <code>memberID=self</code>.</p>
+          <h3>Export daily logs</h3>
+          <p>GET returns a file in the app’s language. Choose <code>format=txt</code>, <code>xlsx</code>, or <code>docx</code>.
+          The default range is <code>period=today</code> in local time. Use <code>period=thisWeek</code>,
+          <code>lastWeek</code> or <code>thisMonth</code> for longer ranges. Weeks use your configured first weekday.
+          For a custom range, omit <code>period</code>
+          and send both <code>from</code> and <code>to</code>. Local <code>YYYY-MM-DD</code> dates include both days.
+          Full ISO timestamps include the start and exclude the end. All ranges filter by <code>endedAt</code>.</p>
+          <pre><code>api '/v1/projects/PROJECT_ID/logs/export?format=txt' --output daily-log.txt
+        api '/v1/projects/PROJECT_ID/logs/export?format=docx&amp;period=lastWeek' --output daily-log.docx
+        api '/v1/projects/PROJECT_ID/logs/export?format=xlsx&amp;from=2026-12-01&amp;to=2026-12-14' --output daily-log.xlsx</code></pre>
         </section>
 
         <section id="files">
@@ -200,7 +216,8 @@ enum LocalAPIHelp {
           <p><code>GET /v1/backups</code> lists API-managed snapshots only. <code>DELETE /v1/backups/BACKUP_ID</code> deletes that snapshot.
           A portable export contains <code>format:"weekstride-backup-v1"</code>, native ledger <code>data</code>, and <code>attachments</code>
           entries containing <code>storedName</code> and <code>contentBase64</code>. The first project member or log entry upgrades
-          <code>data.schemaVersion</code> to <code>2</code>. Restore these backups with a release that supports project logs.
+          <code>data.schemaVersion</code> to <code>2</code>. The first recorded step timestamp upgrades it to <code>3</code>.
+          Use a release that supports the corresponding schema to restore these backups.
           To import, add <code>"confirm":"replace-current-data"</code> to that exported JSON object and
           <code>POST /v1/backups/import</code>. <strong>Import restores immediately.</strong>
           No file endpoint accepts arbitrary filesystem paths.</p>
@@ -238,7 +255,7 @@ enum LocalAPIHelp {
           <h2>6. All data and control routes</h2>
           <p>API version \#(capabilities.apiVersion). Every route below requires a Bearer token.
           <code>GET /v1/capabilities</code> and <code>GET /v1</code> return this same list in <code>routes</code>.
-          Check for the project’s <code>/members</code> and <code>/logs</code> routes before using project logs.</p>
+          Check for the project’s <code>/members</code>, <code>/logs</code> and <code>/logs/export</code> routes before using daily logs and exports.</p>
           <details><summary>Show all routes</summary><ul class="routes">
         \#(routes)
           </ul></details>
@@ -262,7 +279,7 @@ enum LocalAPIHelp {
             <li>Limits: 16 KiB headers; 64 KiB ordinary JSON; 32 MiB encoded file requests; 16 MiB decoded files/backups and file responses.
             Base64 adds overhead. Up to 8 connections, 30 seconds each. Use the app UI for larger files and backups.</li>
           </ul>
-          <p>Most responses are JSON; attachment downloads return raw bytes. Errors are <code>{"error":"message"}</code>.
+          <p>Most responses are JSON. Attachment downloads and daily log exports return raw bytes. Errors are <code>{"error":"message"}</code>.
           <code>200</code> success, <code>201</code> created, <code>202</code> accepted;
           <code>400</code> invalid input or pending edits, <code>401</code> missing/invalid token, <code>403</code> Host/Origin blocked,
           <code>404</code> missing route/record, <code>405</code> unsupported method, <code>409</code> data conflict,

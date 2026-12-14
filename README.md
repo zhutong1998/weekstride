@@ -4,7 +4,7 @@ WeekStride is a local-first task planner and project log for macOS and Windows. 
 
 - **Focus on the current period.** See current commitments, unfinished work carried over from earlier plans, and tasks completed during this period. Review another period from the project tabs.
 - **Read and edit tasks directly in the list.** Full-detail cards keep instructions, steps, notes, attachments, and dates in view. Choose a multi-column layout or collapse cards to their titles.
-- **Keep a project log.** Record work once for everyone involved. Scroll across days to compare progress, with steps and links next to each entry.
+- **Keep a project daily log.** Record work once for everyone involved, add times to individual steps, and export a weekly report to text, Excel, or Word.
 - **Organize work across projects.** Assign a task to a project, add multiple tags, and star it to surface it at the top of the list and in Starred tasks.
 - **Connect AI tools and scripts through a local API on macOS.** Tools you authorize can manage tasks, projects, members, logs, attachments, settings, and backups through an optional token-protected API.
 
@@ -73,13 +73,17 @@ A file dropped onto a task becomes a local attachment copy, keeping the supporti
 
 ### 4. Record project activity
 
-Open a project and switch from **My tasks** to **Project log**. The timeline opens at the latest entry. Swipe horizontally, use a horizontal wheel, or drag to move through days. Each day has its own column. Switch to the vertical list for a compact overview and expand a row for details.
+Open a project and switch from **My tasks** to **Project daily log**. The timeline opens at the latest entry. Swipe horizontally, use a horizontal wheel, or drag to move through days. Each day has its own column. Switch to the vertical list for a compact overview and use the chevron to expand a row.
 
 Choose **+** to record work. Select **Me**, one or more project members, or both. Add a multiline note, steps, and links such as GitHub pull requests. The start time is optional. The end time determines the day on which the entry appears. A shared entry appears once and matches a filter for any of its participants.
 
-Member names are local to the project. Adding a member does not send an invitation or share your data. Entries, members, and links are included in a WeekStride backup. On macOS, scripts can manage [project members and logs](docs/API.md#project-members-and-logs) through the local API.
+Click an entry in either view to edit it. The editor fits the available window width and each step grows with its text. Use **Recorded at** on a step to capture when it was logged. Leave it blank when you do not need a timestamp. Changing it leaves completion status and the entry's date unchanged.
 
-**Backup compatibility.** WeekStride 0.10.0 opens existing workspaces. Adding your first project member or log entry upgrades the saved data format. Use 0.10.0 or later on both computers when transferring these backups. Keep a backup from before the upgrade if you plan to return to an earlier version.
+Choose **Export** in the daily log toolbar. Each time you open the dialog, **Today** is selected. You can also choose this week, last week, this month, or a custom date range. The count includes every entry in the project whose end date falls within the range, regardless of the current search or member filter. Save a plain text file (`.txt`), a Word document (`.docx`) grouped by day, or an Excel workbook (`.xlsx`) with separate **Entries** and **Steps** sheets linked by entry number.
+
+Member names are local to the project. Adding a member does not send an invitation or share your data. On macOS, scripts can manage [project members and logs](docs/API.md#project-members-and-logs) and [download reports](docs/API.md#export-daily-logs) through the local API.
+
+**Backup compatibility.** Existing logs open with blank step times. Adding members or entries requires data format 2, introduced in WeekStride 0.10.0. Saving a step recording time upgrades the workspace and subsequent backups to format 3. Use WeekStride 0.11.0 or later on both computers to read format 3. Keep a backup from before the upgrade if you plan to return to an earlier build.
 
 ## Supporting choices
 

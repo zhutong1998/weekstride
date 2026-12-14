@@ -52,7 +52,7 @@ public sealed partial class LedgerStore
         throw Invalid($"The ledger field {key} must be an integer.");
     }
 
-    private static DateTimeOffset RequireDate(JsonNode? node, string key) => DecodeDate(DateSeconds(node, key));
+    internal static DateTimeOffset RequireDate(JsonNode? node, string key) => DecodeDate(DateSeconds(node, key));
 
     private static double DateSeconds(JsonNode? node, string key)
     {
@@ -145,7 +145,7 @@ public sealed partial class LedgerStore
     private static void Validate(JsonObject ledger)
     {
         var schemaVersion = RequireInteger(ledger["schemaVersion"], "schema version");
-        if (schemaVersion is not (1 or 2))
+        if (schemaVersion is not (1 or 2 or 3))
             throw Invalid("This ledger version is unsupported.");
         var projects = RequireArray(ledger, "projects");
         var projectIds = ValidateNamesAndColors(projects);
@@ -155,7 +155,7 @@ public sealed partial class LedgerStore
             RequireBoolean(project["isArchived"], "isArchived");
             if (schemaVersion == 1 && (project["members"] is JsonArray { Count: > 0 } || project["logEntries"] is JsonArray { Count: > 0 }))
                 throw Invalid("Project logs require ledger version 2.");
-            ValidateProjectLog(project);
+            ValidateProjectLog(project, schemaVersion);
         }
 
         var tasks = RequireArray(ledger, "tasks");

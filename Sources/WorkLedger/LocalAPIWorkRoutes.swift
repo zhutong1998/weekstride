@@ -6,7 +6,7 @@ enum LocalAPIWorkRoutes {
     private static let taskFields: Set<String> = ["title", "details", "notes", "projectID", "tagIDs", "isStarred", "plannedAt", "planGranularity", "dueAt", "reminderAt", "repeatRule"]
 
     static func respond(to request: LocalAPIRequest, store: WorkStore, firstWeekday: Int,
-                        cycle: WorkCycle? = nil) throws -> LocalAPIResponse? {
+                        cycle: WorkCycle? = nil, defaults: UserDefaults = .standard) throws -> LocalAPIResponse? {
         guard let components = URLComponents(string: request.head.target), components.scheme == nil, components.host == nil else {
             throw invalid("Invalid request target.")
         }
@@ -20,6 +20,11 @@ enum LocalAPIWorkRoutes {
             if (5...6).contains(path.count), ["members", "logs"].contains(path[4]) {
                 let projectID = try uuid(path[3], field: "project ID")
                 guard let project = store.data.projects.first(where: { $0.id == projectID }) else { throw missing("Project not found.") }
+                if path.count == 6, path[4] == "logs", path[5] == "export" {
+                    guard request.head.method == "GET" else { throw methodNotAllowed() }
+                    let language = AppLocalization.resolvedLanguageIdentifier(for: defaults.string(forKey: "appLanguage") ?? "system")
+                    return try exportProjectLogs(project, query: query, firstWeekday: firstWeekday, english: language == "en")
+                }
                 let recordID = try path.count == 6 ? uuid(path[5], field: "record ID") : nil
                 return try path[4] == "members"
                     ? projectMembers(request, query: query, project: project, recordID: recordID, store: store)
@@ -219,7 +224,7 @@ enum LocalAPIWorkRoutes {
             })
         }
         guard query.isEmpty else { throw invalid("This endpoint does not accept query parameters.") }
-        let fields: Set<String> = ["memberIDs", "body", "steps", "links", "startedAt", "endedAt"]
+        let fields: Set<String> = ["memberIDs", "body", "steps", "stepRecordedAt", "links", "startedAt", "endedAt"]
         guard let recordID else {
             guard request.head.method == "POST" else { throw methodNotAllowed() }
             let json = try LocalAPIJSON(request, allowed: fields, required: ["body", "endedAt"])
@@ -263,7 +268,19 @@ enum LocalAPIWorkRoutes {
         }
         if json.contains("steps") {
             guard let steps = try json.decode("steps", as: [String].self) else { throw invalid("steps must be an array of strings.") }
+            if steps.isEmpty {
+                updated.stepRecordedAt = nil
+            } else if updated.stepRecordedAt != nil, !json.contains("stepRecordedAt"),
+                      steps.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) != updated.steps {
+                throw conflict("To change timed steps, include stepRecordedAt in the new order or set it to null to clear all times.")
+            }
             updated.steps = steps
+        }
+        if json.contains("stepRecordedAt") {
+            updated.stepRecordedAt = try json.decode("stepRecordedAt", as: [Date?].self)
+            if let times = updated.stepRecordedAt, times.count != updated.steps.count {
+                throw invalid("stepRecordedAt must contain one timestamp or null for each step.")
+            }
         }
         if json.contains("links") {
             guard let links = try json.decode("links", as: [String].self) else { throw invalid("links must be an array of strings.") }
@@ -271,6 +288,55 @@ enum LocalAPIWorkRoutes {
         }
         if json.contains("startedAt") { updated.startedAt = try json.date("startedAt") }
         return updated
+    }
+
+    private static func exportProjectLogs(_ project: Project, query: [String: String], firstWeekday: Int,
+                                          english: Bool) throws -> LocalAPIResponse {
+        guard Set(query.keys).isSubset(of: ["format", "period", "from", "to"]) else {
+            throw invalid("Unknown daily log export parameter.")
+        }
+        guard let value = query["format"], let format = ProjectLogExport.Format(rawValue: value) else {
+            throw invalid("format must be txt, xlsx or docx.")
+        }
+        let range = try exportRange(query, firstWeekday: firstWeekday)
+        let data = try ProjectLogExport.data(project: project, range: range, format: format, english: english)
+        guard data.count <= LocalAPIFileRoutes.maximumBytes else {
+            throw LocalAPIHTTPError(status: 413, message: "Export exceeds 16 MiB. Choose a shorter date range.")
+        }
+        return LocalAPIResponse(status: 200, body: data, contentType: format.contentType,
+                                headers: ["Content-Disposition": "attachment; filename=\"project-daily-log.\(format.rawValue)\""])
+    }
+
+    private static func exportRange(_ query: [String: String], firstWeekday: Int) throws -> DateInterval {
+        if query["from"] != nil || query["to"] != nil {
+            guard let from = query["from"], let to = query["to"], query["period"] == nil else {
+                throw invalid("Provide both from and to without period.")
+            }
+            if from.utf8.count == 10 && to.utf8.count == 10 {
+                return try ProjectLogExport.dayRange(from: from, to: to)
+            }
+            let start = try LocalAPIJSON.date(from, field: "from")
+            let end = try LocalAPIJSON.date(to, field: "to")
+            guard start < end else { throw invalid("from must be earlier than to.") }
+            return DateInterval(start: start, end: end)
+        }
+        let now = Date()
+        let calendar = Calendar(identifier: .gregorian)
+        switch query["period"] ?? "today" {
+        case "today":
+            guard let today = calendar.dateInterval(of: .day, for: now) else { throw invalid("Invalid day.") }
+            return today
+        case "thisWeek":
+            return WorkPeriod.range(containing: now, firstWeekday: firstWeekday, calendar: calendar)
+        case "lastWeek":
+            guard let last = calendar.date(byAdding: .day, value: -7, to: now) else { throw invalid("Invalid week.") }
+            return WorkPeriod.range(containing: last, firstWeekday: firstWeekday, calendar: calendar)
+        case "thisMonth":
+            guard let month = calendar.dateInterval(of: .month, for: now) else { throw invalid("Invalid month.") }
+            return month
+        default:
+            throw invalid("period must be today, thisWeek, lastWeek or thisMonth.")
+        }
     }
 
     private static func tags(_ request: LocalAPIRequest, path: [String], query: [String: String], store: WorkStore) throws -> LocalAPIResponse? {

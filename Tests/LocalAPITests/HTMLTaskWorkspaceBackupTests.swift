@@ -190,6 +190,74 @@ final class HTMLProjectLogTests: XCTestCase {
     }
 
     @MainActor
+    func testStepRecordingTimesStayWithTheirStepWhenEditingAndClearing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-DailyLog-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try WorkStore(directory: directory)
+        let project = try store.addProject(name: "Review")
+        let task = WorkTask(projectID: project.id, title: "Task")
+        try store.saveTask(task)
+        let original = Date(timeIntervalSinceReferenceDate: 814_350_716.125)
+        let entry = ProjectLogEntry(body: "Review\nProgress", steps: ["Remove", "Keep", "No time", "Clear"],
+                                    stepRecordedAt: [nil, original, nil, original], endedAt: original.addingTimeInterval(100))
+        try store.saveProjectLogEntry(projectID: project.id, entry: entry)
+        try await withHTMLTaskWorkspace(store: store, task: task, scope: .project(project.id)) { browser, display in
+            display(ProjectLogControls(showing: true))
+            try await waitForHTML(".board .log-record .log-steps li:nth-child(2) .log-step-time", containing: "Recorded at", in: browser)
+            let adaptive = try await evaluate("""
+                (() => {
+                    document.querySelector('.board .log-details p').click();
+                    const dialog = document.querySelector('#project-log-dialog[open]');
+                    const row = dialog.querySelector('.steps .log-line');
+                    const step = row.querySelector('textarea');
+                    const height = step.offsetHeight;
+                    const setText = text => {
+                        step.value = text;
+                        step.dispatchEvent(new Event('input', {bubbles: true}));
+                    };
+                    setText('Wrapped line '.repeat(40));
+                    const wrapped = step.offsetHeight > height * 2 && step.scrollHeight <= step.clientHeight + 1;
+                    setText('Short');
+                    return wrapped && step.offsetHeight === height && dialog.offsetWidth < innerWidth &&
+                        dialog.scrollWidth <= dialog.clientWidth + 1;
+                })()
+                """, in: browser)
+            XCTAssertEqual(adaptive as? Bool, true)
+            _ = try await evaluate("""
+                (() => {
+                    const form = document.querySelector('.log-editor');
+                    form.querySelector('.steps .log-line > .icon-button').click();
+                    form.querySelector('.steps .log-line:last-child .log-step-date button').click();
+                    form.querySelector('.log-add-step').click();
+                    form.querySelector('.log-add-step').click();
+                    const row = form.querySelector('.steps .log-line:last-child');
+                    row.querySelector('textarea').value = 'Additional step';
+                    row.querySelector('input').value = '2026-06-15T12:34';
+                    form.requestSubmit();
+                })()
+                """, in: browser)
+            try await waitForHTML("#project-log-dialog:not([open])", in: browser)
+            try await waitForHTML(".log-steps li:nth-child(4) .log-step-time", containing: "2026-06-15 12:34", in: browser)
+            let saved = try XCTUnwrap(store.data.projects.first?.logEntries?.first)
+            let recorded = try XCTUnwrap(Calendar(identifier: .gregorian).date(from:
+                DateComponents(timeZone: .current, year: 2026, month: 6, day: 15, hour: 12, minute: 34)))
+            XCTAssertEqual(saved.steps, ["Keep", "No time", "Clear", "Additional step"])
+            XCTAssertEqual(saved.stepRecordedAt, [original, nil, nil, recorded])
+            XCTAssertEqual(saved.endedAt, entry.endedAt)
+            XCTAssertEqual(saved.id, entry.id)
+            _ = try await evaluate("""
+                document.querySelector('.board .log-headline').click();
+                document.querySelectorAll('.log-step-date button:not([hidden])').forEach(button => button.click());
+                document.querySelector('.log-editor').requestSubmit();
+                """, in: browser)
+            try await waitForHTML("#project-log-dialog:not([open])", in: browser)
+            let cleared = try XCTUnwrap(store.data.projects.first?.logEntries?.first)
+            XCTAssertEqual(cleared.steps, saved.steps)
+            XCTAssertNil(cleared.stepRecordedAt)
+        }
+    }
+
+    @MainActor
     func testLogTimelineScrollsWholeDaysAndFiltersSharedEntriesOnce() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-Timeline-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -225,12 +293,92 @@ final class HTMLProjectLogTests: XCTestCase {
             display(ProjectLogControls(showing: true, horizontal: false, memberID: member.id.uuidString, search: "Check 0"))
             try await waitForHTML("#project-log-records:not(.board) .log-record:only-child .log-headline", containing: "Entry 0", in: browser)
             let visible = try await evaluate("""
-                document.querySelector('.log-headline').click();
-                document.querySelectorAll('.log-record').length === 1 && document.querySelector('.log-details').textContent.includes('Body')
+                document.querySelector('.log-expand').click();
+                document.querySelectorAll('.log-record').length === 1 && document.querySelector('.log-details').textContent.includes('Body') &&
+                    !document.getElementById('project-log-dialog').open
                 """, in: browser)
             XCTAssertEqual(visible as? Bool, true)
+            _ = try await evaluate("document.querySelector('.log-headline').click()", in: browser)
+            try await waitForHTML("#project-log-dialog[open] #project-log-editor form", in: browser)
+            let body = try await evaluate("document.querySelector('.log-editor [name=body]').value", in: browser)
+            XCTAssertEqual(body as? String, "Entry 0\nBody")
+            _ = try await evaluate("document.querySelector('.log-sheet-head button').click()", in: browser)
             display(ProjectLogControls(showing: true, request: .init(action: .manageMembers)))
             try await waitForHTML("#project-log-dialog[open] #project-log-members form [name=name]", in: browser)
+        }
+    }
+
+    @MainActor
+    func testDailyExportPresetsCustomDatesAndFileRequest() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WeekStride-Export-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try WorkStore(directory: directory)
+        let project = try store.addProject(name: "Review")
+        let task = WorkTask(projectID: project.id, title: "Task")
+        try store.saveTask(task)
+        let day = try ProjectLogExport.dayRange(from: "2026-12-14", to: "2026-12-14")
+        for date in [day.start, day.end.addingTimeInterval(-1), day.end] {
+            try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(body: "Test", endedAt: date))
+        }
+        var request: [String: Any]?
+        try await withHTMLTaskWorkspace(store: store, task: task, scope: .project(project.id), observe: { message in
+            if message["action"] as? String == "exportEntries" { request = message }
+        }) { browser, display in
+            display(ProjectLogControls(showing: true, search: "no match", request: .init(action: .exportEntries)))
+            try await waitForHTML("#project-log-dialog[open] #project-log-export form", in: browser)
+            let result = try await evaluate("""
+            (() => {
+              const form = document.querySelector('#project-log-export form');
+              const choice = key => form.querySelector('[data-choice=' + key + ']');
+              const active = key => choice(key).getAttribute('aria-pressed') === 'true';
+              const {startDay, endDay} = form.elements;
+              const submit = form.querySelector('button[type=submit]');
+              const now = new Date();
+              const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+              if (!active('today') || !active('txt') || startDay.valueAsNumber !== today ||
+                  endDay.valueAsNumber !== today) return 'today';
+              choice('thisWeek').click();
+              const week = startDay.valueAsNumber;
+              if (!active('thisWeek') || !active('txt') || startDay.valueAsDate.getUTCDay() !== 1 ||
+                  endDay.valueAsNumber - week !== 6 * 86400000) return 'thisWeek';
+              choice('lastWeek').click();
+              if (!active('lastWeek') || endDay.valueAsNumber !== week - 86400000) return 'lastWeek';
+              choice('thisMonth').click();
+              if (!active('thisMonth') || startDay.valueAsDate.getUTCDate() !== 1 ||
+                  new Date(endDay.valueAsNumber + 86400000).getUTCDate() !== 1) return 'thisMonth';
+              choice('today').click();
+              if (!active('today') || startDay.valueAsNumber !== today || endDay.valueAsNumber !== today ||
+                  active('thisMonth')) return 'back to today';
+              function set(field, value) { field.value = value; field.dispatchEvent(new Event('input')); }
+              set(startDay, '2026-12-14');
+              set(endDay, '2026-12-13');
+              if (!submit.disabled) return 'reverse range';
+              set(startDay, '2026-12-13');
+              if (!submit.disabled) return 'empty range';
+              set(startDay, '2026-12-14');
+              set(endDay, '2026-12-14');
+              if (submit.disabled || form.querySelector('output').textContent !== '2 entries') return 'count';
+              set(startDay, '2026-12-13');
+              if (active('today') || submit.disabled) return 'custom range';
+              choice('docx').click();
+              if (!active('docx')) return 'Word';
+              choice('xlsx').click();
+              submit.click();
+              return 'ok';
+            })()
+            """, in: browser)
+            XCTAssertEqual(result as? String, "ok")
+            for _ in 0..<40 where request == nil { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(request?["projectID"] as? String, project.id.uuidString)
+            XCTAssertEqual(request?["startDay"] as? String, "2026-12-13")
+            XCTAssertEqual(request?["endDay"] as? String, "2026-12-14")
+            XCTAssertEqual(request?["format"] as? String, "xlsx")
+            let reopened = try await evaluate("""
+                window.workspace.projectLogResult('\(try XCTUnwrap(request?["requestID"] as? String))', null);
+                window.workspace.openProjectLogExport();
+                !!document.querySelector('#project-log-export [data-choice=today][aria-pressed=true]')
+                """, in: browser)
+            XCTAssertEqual(reopened as? Bool, true)
         }
     }
 
@@ -303,7 +451,11 @@ private final class WorkspaceMessageObserver: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let body = message.body as? [String: Any] { observe(body) }
+        if let body = message.body as? [String: Any] {
+            observe(body)
+            // Validate the export request without opening a system save panel in the hidden test window.
+            if body["action"] as? String == "exportEntries" { return }
+        }
         coordinator.userContentController(userContentController, didReceive: message)
     }
 }

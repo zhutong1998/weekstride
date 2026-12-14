@@ -32,16 +32,20 @@ public struct ProjectLogEntry: Codable, Identifiable, Equatable {
     }
     public var body: String
     public var steps: [String]
+    /// One optional recording time per step. Omitted when all steps are undated.
+    public var stepRecordedAt: [Date?]?
     public var links: [String]
     public var startedAt: Date?
     public var endedAt: Date
 
-    public init(id: UUID = UUID(), memberIDs: [String] = ["self"], body: String, steps: [String] = [], links: [String] = [],
+    public init(id: UUID = UUID(), memberIDs: [String] = ["self"], body: String, steps: [String] = [],
+                stepRecordedAt: [Date?]? = nil, links: [String] = [],
                 startedAt: Date? = nil, endedAt: Date) {
         self.id = id
         self.memberIDs = Self.normalizedMemberIDs(memberIDs)
         self.body = body
         self.steps = steps
+        self.stepRecordedAt = stepRecordedAt
         self.links = links
         self.startedAt = startedAt
         self.endedAt = endedAt
@@ -53,6 +57,7 @@ public struct ProjectLogEntry: Codable, Identifiable, Equatable {
                       memberIDs: fields.decode([String].self, forKey: .memberIDs),
                       body: fields.decode(String.self, forKey: .body),
                       steps: fields.decode([String].self, forKey: .steps),
+                      stepRecordedAt: fields.decodeIfPresent([Date?].self, forKey: .stepRecordedAt),
                       links: fields.decode([String].self, forKey: .links),
                       startedAt: fields.decodeIfPresent(Date.self, forKey: .startedAt),
                       endedAt: fields.decode(Date.self, forKey: .endedAt))

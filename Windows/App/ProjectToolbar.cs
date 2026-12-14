@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace WeekStride;
@@ -12,6 +13,7 @@ internal sealed partial class MainForm
     private readonly Button logList = new();
     private readonly Button logTimeline = new();
     private readonly Button logRole = new();
+    private readonly Button logExport = new();
     private readonly ContextMenuStrip roleMenu = new();
     private readonly ToolTip projectTips = new();
     private ScopeItem? toolbarProject;
@@ -19,7 +21,7 @@ internal sealed partial class MainForm
 
     private void InitializeProjectToolbar()
     {
-        foreach (var button in new[] { projectTasks, projectLog, projectAdd, logList, logTimeline, logRole })
+        foreach (var button in new[] { projectTasks, projectLog, projectAdd, logList, logTimeline, logRole, logExport })
         {
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = 0;
@@ -33,9 +35,66 @@ internal sealed partial class MainForm
         logList.Click += async (_, _) => await SafeAsync(() => SetLogLayoutAsync(false));
         logTimeline.Click += async (_, _) => await SafeAsync(() => SetLogLayoutAsync(true));
         logRole.Click += (_, _) => ShowRoleMenu();
+        logExport.Click += async (_, _) => await SafeAsync(OpenProjectLogExportAsync);
         projectToolbar.Paint += DrawProjectHeading;
         projectToolbar.SizeChanged += (_, _) => LayoutProjectToolbar();
         top.SizeChanged += (_, _) => SizeSearchBox();
+    }
+
+    internal async Task OpenProjectLogExportAsync()
+    {
+        if (!state.ShowingProjectLog || !await FlushAsync()) return;
+        workspace.Focus();
+        await ExecuteAsync("window.workspace.openProjectLogExport()");
+    }
+
+    private async Task ExportProjectLogAsync(string projectID, JsonObject message)
+    {
+        var format = StringValue(message["format"]);
+        var start = StringValue(message["startDay"]);
+        var end = StringValue(message["endDay"]);
+        if (format is not ("txt" or "docx" or "xlsx") ||
+            !DateOnly.TryParseExact(start, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var first) ||
+            !DateOnly.TryParseExact(end, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last) || first > last)
+            throw new InvalidOperationException(L("Choose a valid date range and file format.", "请选择有效的日期范围和文件格式。"));
+
+        var project = Entries(store.Read()["projects"]).FirstOrDefault(p =>
+            StringValue(p["id"]).Equals(projectID, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException(L("This project no longer exists.", "项目不存在。"));
+        var name = StringValue(project["name"]);
+        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '-');
+        var basename = string.Concat(name.EnumerateRunes().Take(40));
+        var description = format switch
+        {
+            "xlsx" => L("Excel workbook", "Excel 工作簿"),
+            "docx" => L("Word document", "Word 文档"),
+            _ => L("Text document", "文本文档")
+        };
+        using var dialog = new SaveFileDialog
+        {
+            Title = L("Export daily log", "导出日结记录"),
+            FileName = $"{basename}-{start}_{end}.{format}",
+            Filter = $"{description} (*.{format})|*.{format}",
+            DefaultExt = format,
+            RestoreDirectory = true
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var target = dialog.FileName;
+        if (!Path.GetExtension(target).Equals("." + format, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(L($"Choose a .{format} filename.", $"请选择 .{format} 格式的文件名。"));
+        var chinese = state.Language == "zh";
+        await Task.Run(() =>
+        {
+            // Publish the complete report atomically, so a failed export never truncates an existing file.
+            var temp = Path.Combine(Path.GetDirectoryName(target)!, ".weekstride-" + LedgerStore.NewId());
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    ProjectLogExport.Write(file, project, first, last, format, chinese);
+                File.Move(temp, target, overwrite: true);
+            }
+            finally { File.Delete(temp); }
+        });
     }
 
     internal async Task ShowProjectLogAsync(bool show)
@@ -106,7 +165,7 @@ internal sealed partial class MainForm
         scopeTitle.Visible = add.Visible = !project;
         projectToolbar.Visible = project;
         SizeSearchBox();
-        searchHint.Text = log ? L("Search logs", "搜索日志") : project ? L("Search tasks", "搜索任务")
+        searchHint.Text = log ? L("Search daily logs", "搜索日结记录") : project ? L("Search tasks", "搜索任务")
             : L("Search tasks and attachments", "搜索任务和附件");
         search.AccessibleName = searchHint.Text;
         var query = log ? state.ProjectLogSearch : state.Search;
@@ -116,14 +175,16 @@ internal sealed partial class MainForm
         if (!project) return;
 
         projectToolbar.AccessibleName = scopeTitle.Text;
-        logList.Visible = logTimeline.Visible = logRole.Visible = log;
+        logList.Visible = logTimeline.Visible = logRole.Visible = logExport.Visible = log;
         Describe(projectTasks, L("My tasks", "我的任务"));
-        Describe(projectLog, L("Project log", "项目日志"));
-        Describe(projectAdd, log ? L("New log entry", "写项目日志") : L("New task", "新增任务"));
+        Describe(projectLog, L("Project daily log", "项目日结记录"));
+        Describe(projectAdd, log ? L("New daily log entry", "新增日结记录") : L("New task", "新增任务"));
         if (log)
         {
             Describe(logList, L("Vertical list", "纵向列表"));
             Describe(logTimeline, L("Horizontal timeline", "横向时间线"));
+            Describe(logExport, L("Export", "导出"));
+            projectTips.SetToolTip(logExport, L("Export daily log by date", "按日期导出日结记录"));
             var selected = ProjectRoles(ledger).FirstOrDefault(member =>
                 state.ProjectLogMemberID.Equals(StringValue(member["id"]), StringComparison.OrdinalIgnoreCase));
             if (state.ProjectLogMemberID != "self")
@@ -154,17 +215,24 @@ internal sealed partial class MainForm
         var right = projectToolbar.Width;
         var h = D(32);
         var y = (projectToolbar.Height - h) / 2;
+        var tasksWidth = Measure(projectTasks) + D(38);
+        var logWidth = Measure(projectLog) + D(38);
         if (state.ShowingProjectLog)
         {
-            var roleWidth = right < D(510) ? D(42) : Math.Min(D(165), Measure(logRole) + D(56));
+            // Collapse the secondary controls before hiding the tab labels.
+            var spare = right - tasksWidth - logWidth - 3 * h - D(144);
+            var roleWidth = Math.Min(D(165), Measure(logRole) + D(56));
+            if (spare < roleWidth + h) roleWidth = D(42);
+            var exportWidth = Measure(logExport) + D(38);
+            if (spare < roleWidth + exportWidth) exportWidth = h;
+            logExport.SetBounds(right - exportWidth, y, exportWidth, h);
+            right -= exportWidth + D(8);
             logRole.SetBounds(right - roleWidth, y, roleWidth, h);
             right -= roleWidth + D(8);
             logTimeline.SetBounds(right - h, y, h, h);
             logList.SetBounds(right - 2 * h, y, h, h);
             right -= 2 * h + D(8);
         }
-        var tasksWidth = Measure(projectTasks) + D(38);
-        var logWidth = Measure(projectLog) + D(38);
         if (right < tasksWidth + logWidth + D(120)) tasksWidth = logWidth = h;
         var available = right - tasksWidth - logWidth - h - D(16);
         var titleWidth = TextRenderer.MeasureText(project.Title, scopeTitle.Font).Width;
@@ -257,6 +325,12 @@ internal sealed partial class MainForm
         {
             g.DrawLine(pen, -7, 0, 7, 0);
             g.DrawLine(pen, 0, -7, 0, 7);
+        }
+        else if (button == logExport)
+        {
+            g.DrawLine(pen, 0, -7, 0, 2);
+            g.DrawLines(pen, new Point[] { new(-4, -2), new(0, 2), new(4, -2) });
+            g.DrawLines(pen, new Point[] { new(-7, 2), new(-7, 6), new(7, 6), new(7, 2) });
         }
         else if (segment)
         {

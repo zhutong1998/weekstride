@@ -1,6 +1,6 @@
 # WeekStride local API
 
-Use the local API on macOS to manage projects, members, logs, tasks, plans, steps, attachments, settings, and backups from trusted scripts or AI tools. Enable it in **Settings → Local API** and copy the access token there. It is disabled by default and listens only on `http://127.0.0.1:18743`. Project members and logs require WeekStride 0.10.0 or later.
+Use the local API on macOS to manage projects, members, logs, tasks, plans, steps, attachments, settings, and backups from trusted scripts or AI tools. Enable it in **Settings → Local API** and copy the access token there. It is disabled by default and listens only on `http://127.0.0.1:18743`. Project members and logs require WeekStride 0.10.0 or later. Step recording times and daily log exports require 0.11.0 or later.
 
 The app must remain running. Closing its main window can leave it running in the menu bar; quitting stops the API. Initial activation, retrieving a new token, notification permission, and test notifications require the app UI. Login-item registration may require approval in macOS Settings.
 
@@ -18,7 +18,7 @@ curl --header 'Authorization: Bearer YOUR_TOKEN' \
   'http://127.0.0.1:18743/v1/capabilities'
 ```
 
-`GET /health` returns `{"status":"ok"}`. `GET /v1/capabilities` and `GET /v1` return the same API version, routes, date conventions, limits, and system actions that require the UI. To check for project log support, look for `/v1/projects/{projectID}/members` and `/v1/projects/{projectID}/logs` in `routes`. The API version remains `1`.
+`GET /health` returns `{"status":"ok"}`. `GET /v1/capabilities` and `GET /v1` return the same API version, routes, date conventions, limits, and system actions that require the UI. To check for project log support, look for `/v1/projects/{projectID}/members` and `/v1/projects/{projectID}/logs` in `routes`. For step recording times and file exports, check `projectLogSteps`, `projectLogExport` and the `/v1/projects/{projectID}/logs/export` route. The API version remains `1`.
 
 The examples below use this optional shell helper. Replace the token locally; never commit a real token:
 
@@ -38,7 +38,7 @@ Replace identifiers such as `PROJECT_ID`, `TASK_ID`, `STEP_ID`, `ATTACHMENT_ID`,
 
 ## Request and response rules
 
-- The root help page uses HTML. Ordinary API responses use JSON. Attachment `/content` returns raw `application/octet-stream` bytes. Errors use `{"error":"..."}`.
+- The root help page uses HTML. Ordinary API responses use JSON. Attachment `/content` returns raw `application/octet-stream` bytes. Daily log exports return file bytes with a format-specific content type. Errors use `{"error":"..."}`.
 - JSON bodies must be UTF-8 objects with `Content-Type: application/json`. Unknown fields, duplicate keys, wrong types, and missing required fields are rejected. Booleans and integers are distinct types.
 - Omitted PATCH fields are preserved. Explicit `null` clears only nullable fields documented below; it does not mean an empty string, false, or zero.
 - Ordinary dates are complete ISO 8601 date-times with a time zone, such as `2026-10-20T10:30:00+08:00` or `2026-10-20T02:30:00Z`. Input supports fractional seconds; impossible dates and missing time zones are rejected.
@@ -85,6 +85,7 @@ A project member represents a person or role within one project. The built-in **
 | PATCH | `/v1/projects/PROJECT_ID/members/MEMBER_ID` | Supply a new `name` |
 | DELETE | `/v1/projects/PROJECT_ID/members/MEMBER_ID` | Returns the removed member or `409` if any log entry still refers to them |
 | GET | `/v1/projects/PROJECT_ID/logs` | List log entries, newest end time first, with optional filters |
+| GET | `/v1/projects/PROJECT_ID/logs/export` | [Download daily logs](#export-daily-logs) as plain text, Excel, or Word |
 | POST | `/v1/projects/PROJECT_ID/logs` | Supply `body`, `endedAt`, and any other fields below. Returns the record with `201` |
 | GET | `/v1/projects/PROJECT_ID/logs/LOG_ID` | One log entry |
 | PATCH | `/v1/projects/PROJECT_ID/logs/LOG_ID` | Supply one or more editable fields |
@@ -95,11 +96,16 @@ A project member represents a person or role within one project. The built-in **
 | `body` | Nonblank text up to 40,000 UTF-8 bytes. Line breaks are preserved |
 | `memberIDs` | Nonempty array of distinct project member UUIDs, `"self"` for you, or both. Defaults to `["self"]` on creation |
 | `steps` | Up to 100 ordered nonblank strings of at most 1,000 UTF-8 bytes each. Defaults to `[]` |
+| `stepRecordedAt` | Optional array aligned with `steps`. Each item is an ISO 8601 date-time with a time zone or `null` for a step without a recording time |
 | `links` | Up to 30 absolute HTTP or HTTPS URLs without credentials, each up to 2,048 UTF-8 bytes. Defaults to `[]` |
 | `startedAt` | ISO 8601 date-time at or before the end date. Use `null` to clear |
 | `endedAt` | Required ISO 8601 date-time |
 
 PATCH replaces each supplied array in full and preserves omitted fields. Use `["self"]` to assign the entry only to yourself. Use `[]` to clear `steps` or `links`. Steps and links are trimmed before validation. Each request must fit the 64 KiB JSON limit. DELETE accepts an empty body or `{}`.
+
+Each step can record when you logged it. This is independent of task completion and the daily log's start and end times. A supplied `stepRecordedAt` array must contain exactly one item per step. To edit times alone, send just this array. To clear all times, send `"stepRecordedAt":null`. Responses omit the field when no times are set.
+
+When editing, adding, removing or reordering steps with existing times, send both arrays in the new order or explicitly clear the times. Omitting `stepRecordedAt` in this case returns `409` to prevent attaching a time to the wrong step. Sending `"steps":[]` removes all steps and their times together.
 
 The API returns `400` if `memberIDs` is `null`, empty, or contains duplicate IDs. UUIDs are compared case-insensitively and returned in the supplied order. A member UUID missing from this project returns `404` on write or filter. Before deleting a member, remove their ID from every entry, including shared ones.
 
@@ -116,6 +122,7 @@ api '/v1/projects/PROJECT_ID/logs' --request POST \
     "memberIDs":["self","REVIEWER_ID"],
     "body":"Reviewed the login change.\nConfirmed the fix.",
     "steps":["Review the changes","Test login"],
+    "stepRecordedAt":["2026-12-13T23:55:00+08:00",null],
     "links":["https://github.com/example/project/pull/42"],
     "startedAt":"2026-12-13T23:45:00+08:00",
     "endedAt":"2026-12-14T00:30:00+08:00"
@@ -135,6 +142,31 @@ api '/v1/projects/PROJECT_ID/logs' --get \
   --data-urlencode 'memberID=TESTER_ID' \
   --data-urlencode 'from=2026-12-14T00:00:00+08:00' \
   --data-urlencode 'to=2026-12-15T00:00:00+08:00'
+```
+
+### Export daily logs
+
+`GET /v1/projects/PROJECT_ID/logs/export` returns a file in the app's language, ordered by `endedAt` from earliest to latest. Each report includes the participants, entry text, steps, available recording times, links and work times. The download uses `Content-Disposition: attachment`. Supply one of the following formats.
+
+| `format` | Response content type |
+|---|---|
+| `txt` | `text/plain; charset=utf-8` |
+| `xlsx` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
+| `docx` | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` |
+
+The range filters entries by `endedAt`. Choose one of the following options.
+
+- Omit the range or use `period=today` to export only today in the Mac's local time zone. Other presets are `thisWeek`, `lastWeek` and `thisMonth`. Weeks use the configured first weekday and always span seven calendar days, regardless of the work cycle.
+- Supply both `from` and `to` as local `YYYY-MM-DD` dates to include **both days**. Use the same date twice to download a single day.
+- Supply both as complete ISO 8601 date-times for an exact interval. The start is inclusive and the end is exclusive, as on the list endpoint. Use `--data-urlencode` for positive time-zone offsets.
+
+Combining `period` with explicit dates, mixing date formats, or sending only one endpoint returns `400`. The API limits each file to 16 MiB. If you get `413`, narrow the date range.
+
+```bash
+api '/v1/projects/PROJECT_ID/logs/export?format=txt' --output today.txt
+api '/v1/projects/PROJECT_ID/logs/export?format=txt&period=thisWeek' --output this-week.txt
+api '/v1/projects/PROJECT_ID/logs/export?format=docx&period=lastWeek' --output last-week.docx
+api '/v1/projects/PROJECT_ID/logs/export?format=xlsx&from=2026-12-01&to=2026-12-14' --output daily-log.xlsx
 ```
 
 ## Tags
@@ -456,7 +488,7 @@ api '/v1/backups' --request POST
 api '/v1/backups/BACKUP_ID' --output weekstride-backup.json
 ```
 
-The portable format stays `weekstride-backup-v1`. Adding the first member or log entry upgrades `data.schemaVersion` to `2`. Each project can then contain `members` and `logEntries`, including all participant IDs. Use a WeekStride release with project log support to restore these backups. A new empty ledger still uses schema version 1.
+The portable format stays `weekstride-backup-v1`. A new empty ledger starts at schema version 1. Adding the first member or log entry requires `data.schemaVersion` 2. Each project can then contain `members` and `logEntries`, including all participant IDs. Saving the first step recording time upgrades the ledger to version 3. In backup data, `stepRecordedAt` uses native numeric dates and `null` placeholders. Use a release that supports the corresponding schema to restore the backup. Restoring older data preserves the ledger’s higher schema version.
 
 ```json
 {
@@ -505,7 +537,7 @@ Import requires `format`, `data`, `attachments`, and `confirm`. Attachment entri
 | Encoded attachment upload or portable-backup import request | 32 MiB |
 | Decoded attachment | 16 MiB |
 | Decoded portable backup | 16 MiB total native ledger JSON plus unique referenced file bytes |
-| Attachment download / portable-backup export response | 16 MiB |
+| Attachment download / portable-backup export / daily log export response | 16 MiB |
 | Simultaneous connections | 8 |
 | Connection timeout | 30 seconds |
 

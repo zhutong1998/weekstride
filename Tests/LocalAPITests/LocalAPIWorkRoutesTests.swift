@@ -32,6 +32,116 @@ final class LocalAPIWorkRoutesTests: XCTestCase {
         }
     }
 
+    func testDailyLogStepTimesAreOptionalAndNeverMoveImplicitly() async throws {
+        try withStore { store in
+            let project = try store.addProject(name: "Operations")
+            let path = "/v1/projects/\(project.id)/logs"
+            let time = "2026-12-14T09:00:00+08:00"
+            let date = try XCTUnwrap(ISO8601DateFormatter().date(from: time))
+            let created = try route("POST", path, store: store, body: [
+                "body": "Result", "endedAt": "2026-12-14T10:00:00+08:00",
+                "steps": ["A", "B"], "stepRecordedAt": [time, NSNull()] as [Any]
+            ])
+            let entry = try decode(ProjectLogEntry.self, created)
+            XCTAssertEqual(entry.stepRecordedAt, [date, nil])
+            let item = "\(path)/\(entry.id)"
+            let server = LocalAPIServer()
+            @MainActor func patch(_ body: [String: Any]) throws -> LocalAPIResponse {
+                server.respond(to: try request("PATCH", item, body: body), store: store)
+            }
+            let before = store.data
+            let invalid: [Any] = [[time], [NSNull()], ["yesterday", time], [time, "2026-02-30T10:00:00Z"],
+                                  [1, 2], time, [time, time, time]]
+            for value in invalid {
+                XCTAssertEqual(try patch(["stepRecordedAt": value]).status, 400)
+            }
+            XCTAssertEqual(try patch(["steps": ["B", "A"]]).status, 409)
+            XCTAssertEqual(try patch(["steps": ["B"]]).status, 409)
+            XCTAssertEqual(store.data, before)
+            let edit = try decode(ProjectLogEntry.self, patch(["body": "Revised", "steps": [" A ", "B"]]))
+            XCTAssertEqual(edit.stepRecordedAt, [date, nil])
+            let reordered = try decode(ProjectLogEntry.self, patch([
+                "steps": ["B", "A"], "stepRecordedAt": [NSNull(), time] as [Any]
+            ]))
+            XCTAssertEqual(reordered.stepRecordedAt, [nil, date])
+            let cleared = try patch(["stepRecordedAt": NSNull()])
+            XCTAssertNil(try decode(ProjectLogEntry.self, cleared).stepRecordedAt)
+            XCTAssertFalse(String(decoding: cleared.body, as: UTF8.self).contains("stepRecordedAt"))
+            XCTAssertEqual(try patch(["stepRecordedAt": [time, time]]).status, 200)
+            let empty = try decode(ProjectLogEntry.self, patch(["steps": [String]()]))
+            XCTAssertTrue(empty.steps.isEmpty)
+            XCTAssertNil(empty.stepRecordedAt)
+        }
+    }
+
+    func testDailyLogExportUsesLocalDaysAndConfiguredWeekStart() async throws {
+        try withStore { store in
+            let project = try store.addProject(name: "Reports")
+            let path = "/v1/projects/\(project.id)/logs/export"
+            let day = try ProjectLogExport.dayRange(from: "2025-12-31", to: "2025-12-31")
+            let now = Date()
+            let today = try XCTUnwrap(Calendar.current.dateInterval(of: .day, for: now))
+            let week = WorkPeriod.range(containing: now, firstWeekday: 5)
+            let month = try XCTUnwrap(Calendar(identifier: .gregorian).dateInterval(of: .month, for: now))
+            for (name, end) in [("StartDay", day.start), ("LastSecond", day.end.addingTimeInterval(-1)),
+                                ("BeforeToday", today.start.addingTimeInterval(-1)), ("TodayStart", today.start),
+                                ("TodayLastSecond", today.end.addingTimeInterval(-1)), ("Tomorrow", today.end),
+                                ("NextDay", day.end), ("WeekStart", week.start), ("WeekEnd", week.end),
+                                ("PreviousWeek", week.start.addingTimeInterval(-1)),
+                                ("MonthStart", month.start), ("MonthEnd", month.end)] {
+                try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(body: name, endedAt: end))
+            }
+            let before = store.data
+            @MainActor func text(_ query: String) throws -> String {
+                let response = try route("GET", path + "?format=txt" + query, store: store)
+                XCTAssertEqual(response.status, 200)
+                return String(decoding: response.body, as: UTF8.self)
+            }
+            let daily = try text("&from=2025-12-31&to=2025-12-31")
+            XCTAssertTrue(daily.contains("StartDay"))
+            XCTAssertTrue(daily.contains("LastSecond"))
+            XCTAssertFalse(daily.contains("NextDay"))
+            let iso = ISO8601DateFormatter()
+            XCTAssertEqual(try text("&from=\(iso.string(from: day.start))&to=\(iso.string(from: day.end))"), daily)
+            let defaultReport = try text("")
+            XCTAssertEqual(defaultReport, try text("&period=today"))
+            XCTAssertTrue(defaultReport.contains("TodayStart"))
+            XCTAssertTrue(defaultReport.contains("TodayLastSecond"))
+            XCTAssertFalse(defaultReport.contains("BeforeToday"))
+            XCTAssertFalse(defaultReport.contains("Tomorrow"))
+            let current = try text("&period=thisWeek")
+            XCTAssertTrue(current.contains("WeekStart"))
+            XCTAssertFalse(current.contains("WeekEnd"))
+            XCTAssertFalse(current.contains("PreviousWeek"))
+            let previous = try text("&period=lastWeek")
+            XCTAssertTrue(previous.contains("PreviousWeek"))
+            XCTAssertFalse(previous.contains("WeekStart"))
+            let monthly = try text("&period=thisMonth")
+            XCTAssertTrue(monthly.contains("MonthStart"))
+            XCTAssertFalse(monthly.contains("MonthEnd"))
+
+            let server = LocalAPIServer()
+            let suite = "WeekStride-export-test-\(UUID())"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            for (language, heading) in [("en", "Project daily log"), ("zh-Hans", "项目日结记录")] {
+                defaults.set(language, forKey: "appLanguage")
+                let localized = server.respond(to: try request("GET", path + "?format=txt"), store: store, defaults: defaults)
+                XCTAssertTrue(String(decoding: localized.body, as: UTF8.self).contains(heading))
+            }
+            for query in ["", "?format=pdf", "?format=txt&period=yesterday", "?format=txt&from=2026-01-01",
+                          "?format=txt&from=2026-01-01&to=2026-01-01&period=thisWeek",
+                          "?format=txt&from=2026-02-30&to=2026-03-01", "?format=txt&from=2026-02-24&to=2026-02-23",
+                          "?format=txt&from=2026-02-24&to=2026-02-26T00:00:00Z",
+                          "?format=txt&from=2026-02-24T00:00:00Z&to=2026-02-24T00:00:00Z",
+                          "?format=txt&format=xlsx", "?format=txt&filename=ignore"] {
+                XCTAssertEqual(server.respond(to: try request("GET", path + query), store: store).status, 400, query)
+            }
+            XCTAssertEqual(server.respond(to: try request("POST", path + "?format=txt"), store: store).status, 405)
+            XCTAssertEqual(store.data, before)
+        }
+    }
+
     func testProjectLogRoutesValidateFilterAndRemoveRecords() async throws {
         try withStore { store in
             let project = try store.addProject(name: "Operations")

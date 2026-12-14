@@ -49,6 +49,8 @@ public sealed partial class LedgerStore
                     .Select(id => (JsonNode?)JsonValue.Create(id?.ToString("D").ToUpperInvariant() ?? "self")).ToArray());
                 replacement["body"] = RequireText(input["body"], "log body");
                 replacement["steps"] = LogLines(input, "steps");
+                if (StepTimes(input).Length > 0)
+                    replacement["stepRecordedAt"] = input["stepRecordedAt"]!.DeepClone();
                 replacement["links"] = LogLines(input, "links");
                 replacement["endedAt"] = input["endedAt"]?.DeepClone();
                 if (input["startedAt"] is { } start) replacement["startedAt"] = start.DeepClone();
@@ -63,7 +65,9 @@ public sealed partial class LedgerStore
             }
             else records.Add(replacement);
             if (records.Parent is null) project[key] = records;
-            ledger["schemaVersion"] = 2;
+            var minimum = replacement["stepRecordedAt"] is null ? 2 : 3;
+            if (RequireInteger(ledger["schemaVersion"], "schema version") < minimum)
+                ledger["schemaVersion"] = minimum;
         });
     }
 
@@ -81,6 +85,7 @@ public sealed partial class LedgerStore
         return LogMemberIDs(record).SequenceEqual(LogMemberIDs(original))
             && JsonNode.DeepEquals(record["body"], original["body"])
             && JsonNode.DeepEquals(record["steps"], original["steps"])
+            && StepTimes(record).SequenceEqual(StepTimes(original))
             && JsonNode.DeepEquals(record["links"], original["links"])
             && Start(record) == Start(original)
             && DateSeconds(record["endedAt"], "endedAt") == DateSeconds(original["endedAt"], "endedAt");
@@ -114,7 +119,19 @@ public sealed partial class LedgerStore
         return !authority.Contains('@');
     }
 
-    private static void ValidateProjectLog(JsonObject project)
+    // The optional dates align with steps, including empty slots between recorded dates.
+    // Treat an all-null list like a missing field without losing validation of its length.
+    private static double?[] StepTimes(JsonObject entry)
+    {
+        if (entry["stepRecordedAt"] is null) return [];
+        var dates = RequireArray(entry, "stepRecordedAt");
+        if (dates.Count != RequireArray(entry, "steps").Count)
+            throw Invalid("Each step must have a matching recorded time or null.");
+        if (dates.All(date => date is null)) return [];
+        return dates.Select(date => date is null ? (double?)null : DateSeconds(date, "stepRecordedAt")).ToArray();
+    }
+
+    private static void ValidateProjectLog(JsonObject project, long schemaVersion)
     {
         var members = new HashSet<Guid>();
         if (project["members"] is not null)
@@ -144,6 +161,11 @@ public sealed partial class LedgerStore
             var links = RequireArray(entry, "links");
             if (steps.Count > 100 || links.Count > 30) throw Invalid("The record has too many steps or links.");
             foreach (var step in steps) CheckLogText(step, "log step", 1000);
+            var dates = StepTimes(entry);
+            if (entry["stepRecordedAt"] is not null && schemaVersion < 3)
+                throw Invalid("Step recording times require ledger version 3.");
+            foreach (var date in dates)
+                if (date.HasValue) DecodeDate(date.Value);
             foreach (var link in links)
                 if (!IsProjectLogLink(RequireText(link, "log link"))) throw Invalid("Log links must use HTTP or HTTPS.");
         }

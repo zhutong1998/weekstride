@@ -57,6 +57,7 @@ final class LocalAPIHelpTests: XCTestCase {
                      "/v1/tags", "tagIDs", "isStarred", "starred=true|false",
                      "/v1/projects/PROJECT_ID/members", "/v1/projects/PROJECT_ID/logs/LOG_ID",
                      #""memberIDs":["self","REVIEWER_ID","TESTER_ID"]"#, "memberID=self", "endedAt",
+                     "stepRecordedAt", "/v1/projects/PROJECT_ID/logs/export?format=xlsx", "period=today", "period=lastWeek", "thisMonth",
                      "weekstride-backup-v1", "data.schemaVersion"] {
             XCTAssertTrue(html.contains(text), "Root help is missing \(text)")
         }
@@ -82,6 +83,12 @@ final class LocalAPIHelpTests: XCTestCase {
         XCTAssertEqual(sameOrigin.1.statusCode, 403, "The help exemption must retain the existing Origin guard")
         let health = try await send("/health", authorized: true)
         XCTAssertEqual(health.1.statusCode, 200)
+        let discovery = try await send("/v1/capabilities", authorized: true)
+        let features = try XCTUnwrap(JSONSerialization.jsonObject(with: discovery.0) as? [String: Any])
+        XCTAssertTrue((features["routes"] as? [String])?.contains("GET /v1/projects/{projectID}/logs/export") == true)
+        XCTAssertTrue((features["projectLogSteps"] as? String)?.contains("stepRecordedAt") == true)
+        XCTAssertTrue((features["projectLogExport"] as? String)?.contains("period=today (default)") == true)
+        XCTAssertTrue((features["projectLogExport"] as? String)?.contains("thisWeek") == true)
         XCTAssertEqual(store.data, before)
         XCTAssertEqual(defaults.string(forKey: "appAppearance"), "dark")
 

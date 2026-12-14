@@ -9,6 +9,7 @@ final class LocalAPIServer {
     private var listener: NWListener?
     private var retiringListener: NWListener?
     private var listenerStarted = false
+    private var listenerDefaults: UserDefaults = .standard
     private var connections: [UUID: LocalAPIConnection] = [:]
     private var generation = UUID()
 
@@ -21,6 +22,7 @@ final class LocalAPIServer {
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
         let listener = try NWListener(using: parameters)
         self.listener = listener
+        self.listenerDefaults = defaults
         let currentGeneration = generation
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             Task { @MainActor in
@@ -51,7 +53,7 @@ final class LocalAPIServer {
                 let id = UUID()
                 let client = LocalAPIConnection(connection: connection, token: token, port: boundPort) { [weak self, weak store, weak services] request in
                     guard let self, let store, self.generation == currentGeneration, self.listener != nil else { return nil }
-                    return self.respond(to: request, store: store, defaults: defaults, services: services)
+                    return self.respond(to: request, store: store, defaults: self.listenerDefaults, services: services)
                 } onClose: { [weak self] in self?.connections.removeValue(forKey: id) }
                 self.connections[id] = client
                 client.start()
@@ -73,6 +75,7 @@ final class LocalAPIServer {
         listenerStarted = false
         listener?.cancel()
         listener = nil
+        listenerDefaults = .standard
         boundPort = nil
         let clients = Array(connections.values)
         connections.removeAll()
@@ -107,7 +110,8 @@ final class LocalAPIServer {
             if let response = try LocalAPISettingsRoutes.respond(to: request, defaults: defaults, services: services, store: store) { return response }
             if let response = try LocalAPIFileRoutes.respond(to: request, store: store) { return response }
             let cycle = AppWorkCycle.make(defaults: defaults)
-            if let response = try LocalAPIWorkRoutes.respond(to: request, store: store, firstWeekday: cycle.firstWeekday, cycle: cycle) { return response }
+            if let response = try LocalAPIWorkRoutes.respond(to: request, store: store, firstWeekday: cycle.firstWeekday,
+                                                             cycle: cycle, defaults: defaults) { return response }
             if request.head.method == "POST" {
                 guard query.isEmpty else { throw LocalAPIHTTPError(status: 400, message: "不支持此查询参数。") }
                 if path.count == 5, path[1] == "v1", path[2] == "tasks", path[4] == "complete", let id = UUID(uuidString: path[3]) {

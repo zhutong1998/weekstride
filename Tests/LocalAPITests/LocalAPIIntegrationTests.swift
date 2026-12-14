@@ -50,7 +50,10 @@ final class LocalAPIIntegrationTests: XCTestCase {
         let logsPath = "/v1/projects/\(project.id)/logs"
         let unauthorizedLogs = try await send(logsPath, authorized: false)
         XCTAssertEqual(unauthorizedLogs.1.statusCode, 401)
-        let newLog = try await send(logsPath, method: "POST", body: #"{"body":"Verified login","endedAt":"2026-12-14T02:30:00Z"}"#)
+        let newLog = try await send(logsPath, method: "POST", body: #"""
+        {"body":"Verified login","endedAt":"2026-12-14T02:30:00Z",
+         "steps":["Review","Test"],"stepRecordedAt":[null,"2026-12-14T02:10:00Z"]}
+        """#)
         XCTAssertEqual(newLog.1.statusCode, 201)
         let logs = try await send(logsPath)
         XCTAssertEqual(logs.1.statusCode, 200)
@@ -59,6 +62,25 @@ final class LocalAPIIntegrationTests: XCTestCase {
         let records = try logDecoder.decode([ProjectLogEntry].self, from: logs.0)
         XCTAssertEqual(records.map(\.body), ["Verified login"])
         XCTAssertEqual(records.first?.memberIDs, ["self"])
+        XCTAssertEqual(records.first?.stepRecordedAt, [nil, ISO8601DateFormatter().date(from: "2026-12-14T02:10:00Z")])
+        let exportPath = "\(logsPath)/export?from=2026-12-14T02:30:00Z&to=2026-12-14T03:00:00Z"
+        let denied = try await send(exportPath + "&format=txt", authorized: false)
+        XCTAssertEqual(denied.1.statusCode, 401)
+        for format in ProjectLogExport.Format.allCases {
+            let (bytes, response) = try await send(exportPath + "&format=\(format.rawValue)")
+            XCTAssertEqual(response.statusCode, 200)
+            XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Type"), format.contentType)
+            XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Disposition"),
+                           "attachment; filename=\"project-daily-log.\(format.rawValue)\"")
+            XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Length"), String(bytes.count))
+            if format == .txt {
+                let text = try XCTUnwrap(String(data: bytes, encoding: .utf8))
+                XCTAssertTrue(text.contains("Verified login"))
+                XCTAssertTrue(text.contains("Review"))
+            } else {
+                XCTAssertTrue(bytes.starts(with: [0x50, 0x4b, 0x03, 0x04]))
+            }
+        }
         let role = try await send("/v1/projects/\(project.id)/members", method: "POST", body: #"{"name":"开发"}"#)
         XCTAssertEqual(role.1.statusCode, 201)
         let member = try logDecoder.decode(ProjectMember.self, from: role.0)

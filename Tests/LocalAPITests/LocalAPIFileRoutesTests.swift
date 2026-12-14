@@ -129,6 +129,7 @@ final class LocalAPIFileRoutesTests: XCTestCase {
             let member = try store.saveProjectMember(projectID: project.id, member: ProjectMember(name: "开发"))
             let log = try store.saveProjectLogEntry(projectID: project.id, entry: ProjectLogEntry(
                 memberIDs: ["self", member.id.uuidString], body: "Reviewed changes\nVerified fixes", steps: ["Review", "Verify"],
+                stepRecordedAt: [nil, fractional],
                 links: ["https://example.com/review"], startedAt: fractional.addingTimeInterval(-600), endedAt: fractional))
             let task = WorkTask(projectID: project.id, title: "Recurring file task", details: "Details", notes: "Notes", subtasks: [Subtask(title: "Check file")], dueAt: fractional, repeatRule: RepeatRule(every: 6, unit: .month), createdAt: fractional, updatedAt: fractional)
             try store.saveTask(task)
@@ -322,9 +323,9 @@ final class LocalAPIFileRoutesTests: XCTestCase {
                 allFlushes += 1
                 request.failed = true
             }
-            let taskObserver = NotificationCenter.default.addObserver(forName: flushTaskEdits, object: nil, queue: nil) { note in
+            let taskObserver = NotificationCenter.default.addObserver(forName: flushTaskEdits, object: nil, queue: nil) { [taskID = task.id] note in
                 guard let request = note.object as? InlineFlushRequest else { return }
-                XCTAssertEqual(request.taskID, task.id)
+                XCTAssertEqual(request.taskID, taskID)
                 request.failed = true
             }
             defer { NotificationCenter.default.removeObserver(allObserver); NotificationCenter.default.removeObserver(taskObserver) }
